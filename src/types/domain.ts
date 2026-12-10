@@ -16,6 +16,11 @@ export interface Project {
 }
 
 export interface SessionUser {
+  departments?: { id: string, name: string, status: string, is_manager: boolean }[]
+  organization?: {
+    version: string
+    departments: { id: string, parent_id: string | null, name: string, sort_order: number, status: string }[]
+  }
   id: number | string
   external_id?: string
   nickname?: string

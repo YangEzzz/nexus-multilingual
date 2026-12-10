@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import type { SessionUser } from '@/types/domain'
 import {
   ChevronsUpDown,
   LogOut,
@@ -23,10 +24,13 @@ const { user } = defineProps<{
     role?: string
     name?: string
     email?: string
+    departments?: SessionUser['departments']
   }
 }>()
 
 const roleLabels: Record<string, string> = { admin: '管理员', developer: '开发者', translator: '翻译人员', productor: '产品人员', owner: '管理员' }
+const departmentNames = computed(() => user.departments?.map(department => department.name).join('、')
+  || (user.departments ? '未分配' : '暂无部门信息'))
 const { logout } = useAuth()
 const { isMobile, open } = useSidebar()
 </script>
@@ -54,7 +58,7 @@ const { isMobile, open } = useSidebar()
           </SidebarMenuButton>
         </DropdownMenuTrigger>
         <DropdownMenuContent
-          class="w-(--radix-dropdown-menu-trigger-width) min-w-56 rounded-lg"
+          class="w-(--reka-dropdown-menu-trigger-width) min-w-56 rounded-lg"
           :side="(isMobile || open) ? 'bottom' : 'right'"
           align="start"
           :side-offset="4"
@@ -72,6 +76,14 @@ const { isMobile, open } = useSidebar()
                 <span class="text-xs truncate text-muted-foreground">{{ roleLabels[user.role || ''] || '成员' }}</span>
               </div>
             </div>
+            <dl class="flex gap-2 px-1 pb-1.5 text-xs leading-5">
+              <dt class="shrink-0 text-muted-foreground">
+                所属部门
+              </dt>
+              <dd class="min-w-0 [overflow-wrap:anywhere]">
+                {{ departmentNames }}
+              </dd>
+            </dl>
           </DropdownMenuLabel>
 
           <DropdownMenuSeparator />
