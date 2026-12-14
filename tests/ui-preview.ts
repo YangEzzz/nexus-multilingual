@@ -36,6 +36,7 @@ const items = [
   { id: 2, module: 'auth', key: 'login.welcome', description: '登录页面的欢迎文案', status: 'published', translations: [{ language_code: 'zh', content: '欢迎回来' }, { language_code: 'en', content: 'Welcome back' }, { language_code: 'de', content: 'Willkommen zurück' }] },
   { id: 3, module: 'projects', key: 'project.create', description: '创建新的翻译项目', status: 'review', translations: [{ language_code: 'zh', content: '新建项目' }, { language_code: 'en', content: 'Create project' }] },
 ]
+let fixturePrompt = ''
 let failReview = true
 let failSnippet = params.has('snippet-error')
 // Dev-only entry: all API traffic is intercepted, including writes. Never touches real data.
@@ -89,6 +90,17 @@ window.fetch = async (input, init) => {
   }
   else if (path.endsWith('/logs')) {
     data = [{ id: 1, user_id: 1, action: '更新译文', created_at: '2026-10-14T08:00:00Z', term: { key: 'action.save', module: 'common' }, user: { nickname: '测试管理员' } }]
+  }
+  else if (path.endsWith('/ai/prompt')) {
+    if (method === 'POST')
+      fixturePrompt = (input instanceof Request ? await input.clone().json() : JSON.parse(String(init?.body))).prompt
+    data = { prompt: fixturePrompt, ready: true }
+  }
+  else if (/\/projects\/\d+\/update$/.test(path)) {
+    const project = projects.find(item => path.endsWith(`/projects/${item.id}/update`))
+    if (project)
+      Object.assign(project, (input instanceof Request ? await input.clone().json() : JSON.parse(String(init?.body))))
+    data = project
   }
   else if (path.endsWith('/ai/settings')) {
     data = { configured: false, model: 'translation-model', relay_base_url: 'https://relay.example.test' }

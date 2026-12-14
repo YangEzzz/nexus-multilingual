@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ArrowRight, Check, Languages } from 'lucide-vue-next'
+import { ArrowRight, Check } from 'lucide-vue-next'
 import LoginForm from './components/LoginForm.vue'
 
 document.title = '登录 · Nexus'
@@ -9,7 +9,8 @@ document.title = '登录 · Nexus'
   <main class="grid min-h-svh bg-background lg:grid-cols-[1.05fr_1fr]">
     <section class="flex flex-col justify-between border-b bg-muted/60 px-6 py-8 sm:px-12 lg:border-b-0 lg:border-r lg:px-16 lg:py-12">
       <div class="flex items-center gap-3">
-        <span class="flex size-10 items-center justify-center rounded-xl bg-primary text-primary-foreground"><Languages class="size-5" /></span><span class="text-xl font-semibold tracking-tight">Nexus</span>
+        <img src="/icon.svg?v=swap" width="40" height="40" alt="">
+        <span class="text-xl font-semibold tracking-tight">Nexus</span>
       </div>
       <div class="max-w-lg py-10 lg:py-16">
         <p class="section-kicker">

@@ -7,8 +7,10 @@ export const useThemeStore = defineStore('system-config', () => {
   const setRadius = (newRadius: Radius) => {
     radius.value = newRadius
   }
-  const theme = ref<Theme>('teal')
+  const theme = ref<Theme>('indigo')
+  const themeChosen = ref(false)
   const setTheme = (newTheme: Theme) => {
+    themeChosen.value = true
     theme.value = newTheme
   }
 
@@ -21,11 +23,18 @@ export const useThemeStore = defineStore('system-config', () => {
     setRadius,
 
     theme,
+    themeChosen,
     setTheme,
 
     contentLayout,
     setContentLayout,
   }
 }, {
-  persist: true,
+  persist: {
+    afterHydrate({ store }) {
+      // Older installations persisted teal even when no theme was chosen.
+      if (store.theme === 'teal' && !store.themeChosen)
+        store.theme = 'indigo'
+    },
+  },
 })

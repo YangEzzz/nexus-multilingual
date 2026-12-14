@@ -1,20 +1,23 @@
 <script setup lang="ts">
 import type { BatchCreateResult, Project, ProjectLanguage, TermDTO, TermItem, Translation } from '@/types/domain'
-import { Activity, ArrowLeftRight, ArrowRight, CheckCircle2, ChevronDown, ChevronLeft, ChevronRight, ChevronsLeft, ChevronsRight, Copy, Download, Edit3, FolderKanban, ListPlus, Loader2, Plus, RotateCcw, Save, Search, Trash2, Upload, Wand2, Wrench, X } from 'lucide-vue-next'
+import { useEventListener, useStorage } from '@vueuse/core'
+import { Activity, ArrowLeftRight, ArrowRight, CheckCircle2, ChevronDown, ChevronLeft, ChevronRight, ChevronsLeft, ChevronsRight, ClipboardCheck, Columns3, Copy, Download, Edit3, FolderKanban, Globe, Languages, Layers, LayoutList, ListPlus, Loader2, Pin, Plus, RotateCcw, Rows3, Save, Search, Table2, Trash2, Upload, Wand2, Wrench, X } from 'lucide-vue-next'
 import { computed, nextTick, onMounted, onScopeDispose, ref, watch } from 'vue'
 import { onBeforeRouteLeave, onBeforeRouteUpdate, useRoute, useRouter } from 'vue-router'
 import { toast } from 'vue-sonner'
 
 import { getLocaleRelease, getPublicLocaleUrl, publishLocaleRelease as requestPublishLocaleRelease } from '@/api/locales'
 
-import { getProject, listProjectLanguages, listProjects, updateProject } from '@/api/projects'
+import { getProject, listProjectLanguages, listProjects } from '@/api/projects'
 
 import { batchCreateTerms, batchUpdateTerms, copyTermExport, createTerm, downloadTermsExcel, downloadTermsJson, executeTermBulk, listTerms, previewTermBulk, deleteTerm as requestDeleteTerm, publishTerm as requestPublishTerm, updateTerm } from '@/api/terms'
+import TranslationPromptEditor from '@/components/TranslationPromptEditor.vue'
 import { useDiscardConfirmation } from '@/composables/use-discard-confirmation'
 import { usePermission } from '@/composables/use-permission'
 import { useRequestScope } from '@/composables/use-request-scope'
 import { useTermImport } from '@/composables/use-term-import'
 import { useTermTranslation } from '@/composables/use-term-translation'
+import { defaultPrompt, refreshDefaultPrompt } from '@/composables/use-translation-prompt'
 import { DEFAULT_PAGE_SIZE, PAGE_SIZES } from '@/constants/pagination'
 import { requestAITranslation } from '@/lib/ai'
 import { fetchAvailableLanguages } from '@/lib/available-languages'
@@ -23,7 +26,7 @@ import { errorMessage } from '@/lib/errors'
 import { diffPlaceholders, extractPlaceholders } from '@/lib/placeholders'
 import { resolveSourceLanguage } from '@/lib/source-language'
 import { captureTermDraft, restoreTermDraft } from '@/lib/term-draft'
-import { batchTermUpdatePayload, DEFAULT_TRANSLATION_PROMPT, mapApiTerm, termUpdatePayload } from '@/lib/terms'
+import { batchTermUpdatePayload, mapApiTerm, termUpdatePayload } from '@/lib/terms'
 import TermEditorSheet from './components/TermEditorSheet.vue'
 import TermExportDialog from './components/TermExportDialog.vue'
 
@@ -93,6 +96,137 @@ const targetLanguages = ref<Language[]>([])
 const availableLanguages = ref<Language[]>([])
 
 const sourceLanguageCode = computed(() => resolveSourceLanguage(targetLanguages.value)?.code)
+const hiddenLangCodes = ref<string[]>([])
+const onlyMissingLangs = ref(false)
+const pinSourceColumn = ref(false)
+
+function hiddenLangsStorageKey(id = projectId.value) {
+  return id ? `nexus_workbench_hidden_langs_${id}` : ''
+}
+
+function loadColumnPreferences() {
+  const key = hiddenLangsStorageKey()
+  if (!key) {
+    hiddenLangCodes.value = []
+    return
+  }
+  try {
+    const raw = localStorage.getItem(key)
+    const parsed = raw ? JSON.parse(raw) : []
+    hiddenLangCodes.value = Array.isArray(parsed) ? parsed.filter((item): item is string => typeof item === 'string') : []
+  }
+  catch {
+    hiddenLangCodes.value = []
+  }
+}
+
+function saveColumnPreferences() {
+  const key = hiddenLangsStorageKey()
+  if (!key)
+    return
+  try {
+    localStorage.setItem(key, JSON.stringify(hiddenLangCodes.value))
+  }
+  catch {}
+}
+
+function loadPinSourcePreference() {
+  try {
+    pinSourceColumn.value = localStorage.getItem('nexus_workbench_pin_source') === 'true'
+  }
+  catch {
+    pinSourceColumn.value = false
+  }
+}
+
+watch(pinSourceColumn, (value) => {
+  try {
+    localStorage.setItem('nexus_workbench_pin_source', String(value))
+  }
+  catch {}
+})
+
+const orderedLanguages = computed(() => {
+  const sourceCode = sourceLanguageCode.value
+  if (!sourceCode)
+    return targetLanguages.value
+  const source = targetLanguages.value.find(lang => lang.code === sourceCode)
+  if (!source)
+    return targetLanguages.value
+  return [source, ...targetLanguages.value.filter(lang => lang.code !== sourceCode)]
+})
+
+const missingLangCodesOnPage = computed(() => {
+  const missing = new Set<string>()
+  for (const lang of orderedLanguages.value) {
+    if (lang.code === sourceLanguageCode.value)
+      continue
+    if (terms.value.some(term => !term.translations[lang.code]?.trim()))
+      missing.add(lang.code)
+  }
+  return missing
+})
+
+const visibleLanguages = computed(() => {
+  const hidden = new Set(hiddenLangCodes.value)
+  const filtered = orderedLanguages.value.filter((lang) => {
+    if (lang.code !== sourceLanguageCode.value && hidden.has(lang.code))
+      return false
+    if (onlyMissingLangs.value && lang.code !== sourceLanguageCode.value)
+      return missingLangCodesOnPage.value.has(lang.code)
+    return true
+  })
+  return filtered.length > 0 ? filtered : orderedLanguages.value.slice(0, 1)
+})
+
+const sourceLanguage = computed(() => {
+  const code = sourceLanguageCode.value
+  return code ? visibleLanguages.value.find(lang => lang.code === code) ?? null : null
+})
+
+const nonSourceVisibleLanguages = computed(() => {
+  const code = sourceLanguage.value?.code
+  return code ? visibleLanguages.value.filter(lang => lang.code !== code) : visibleLanguages.value
+})
+
+const isSourcePinned = computed(() => Boolean(pinSourceColumn.value && sourceLanguage.value))
+const isColumnFilterActive = computed(() => visibleLanguages.value.length < targetLanguages.value.length || onlyMissingLangs.value)
+
+function isLanguageVisible(code: string) {
+  if (code === sourceLanguageCode.value)
+    return true
+  return !hiddenLangCodes.value.includes(code)
+}
+
+function toggleLanguageVisibility(code: string, checked: boolean | 'indeterminate') {
+  if (code === sourceLanguageCode.value)
+    return
+  const shouldShow = checked === true
+  const next = new Set(hiddenLangCodes.value)
+  if (shouldShow)
+    next.delete(code)
+  else
+    next.add(code)
+  hiddenLangCodes.value = Array.from(next)
+  saveColumnPreferences()
+}
+
+function showAllLanguages() {
+  hiddenLangCodes.value = []
+  onlyMissingLangs.value = false
+  saveColumnPreferences()
+}
+
+function showSourceOnlyLanguages() {
+  const sourceCode = sourceLanguageCode.value
+  if (!sourceCode)
+    return
+  onlyMissingLangs.value = false
+  hiddenLangCodes.value = orderedLanguages.value
+    .filter(lang => lang.code !== sourceCode)
+    .map(lang => lang.code)
+  saveColumnPreferences()
+}
 
 function getPlaceholderSource(term: TermItem) {
   const sourceCode = sourceLanguageCode.value
@@ -378,41 +512,17 @@ async function fetchAllMatchingTerms() {
 }
 
 const isSavingPrompt = ref(false)
-async function saveGlobalPrompt() {
-  if (isSavingPrompt.value)
-    return
-  if (!projectId.value || !can('project.prompt'))
-    return
-  isSavingPrompt.value = true
-  try {
-    await updateProject(projectId.value, {
-
-      data: {
-        ai_prompt: globalPrompt.value,
-      },
-    })
-    toast.success('配置已保存', { description: '全局 AI 提示词已更新。' })
-    showSettingsModal.value = false
-  }
-  catch (e: unknown) {
-    toast.error('保存失败', { description: errorMessage(e) })
-  }
-  finally {
-    isSavingPrompt.value = false
-  }
-}
-
 async function loadProjectDetails() {
   const ticket = requestScope.request()
   if (!ticket.context) {
     ticket.release()
     return
   }
-  globalPrompt.value = DEFAULT_TRANSLATION_PROMPT
+  projectPrompt.value = ''
   try {
     const res = await getProject<Project>(ticket.context, { signal: ticket.signal })
     if (ticket.isCurrent())
-      globalPrompt.value = res.data.ai_prompt || DEFAULT_TRANSLATION_PROMPT
+      projectPrompt.value = res.data.ai_prompt || ''
   }
   catch (error) {
     if (ticket.isCurrent())
@@ -436,6 +546,7 @@ async function refreshData() {
     loadProjectLanguages(),
     loadTerms(),
     loadProjectDetails(),
+    refreshDefaultPrompt().catch(() => toast.error('全局提示词加载失败，沿用上次可用的默认模板。')),
   ])
 }
 
@@ -449,6 +560,7 @@ watch(projectId, (newId) => {
   localeRelease.value = null
   if (newId) {
     localStorage.setItem('last_project_id', newId)
+    loadColumnPreferences()
     currentPage.value = 1
     clearSelectedTerms()
     refreshData()
@@ -456,6 +568,8 @@ watch(projectId, (newId) => {
 }, { flush: 'sync' })
 
 onMounted(async () => {
+  loadPinSourcePreference()
+  loadColumnPreferences()
   await fetchProjects()
   if (projectId.value) {
     await refreshData()
@@ -599,6 +713,25 @@ async function clearSearchField(field: 'key' | 'zh' | 'en') {
 const paginatedTerms = computed(() => terms.value)
 const pageStart = computed(() => totalTerms.value === 0 ? 0 : (currentPage.value - 1) * pageSize.value + 1)
 const pageEnd = computed(() => Math.min(currentPage.value * pageSize.value, totalTerms.value))
+const paginationSummaryText = computed(() => {
+  const parts = [`共 ${totalTerms.value} 条`]
+  if (totalTerms.value > 0)
+    parts.push(`当前 ${pageStart.value}-${pageEnd.value} 条`)
+  if (selectedCount.value > 0)
+    parts.push(`已选 ${selectedCount.value} 条`)
+  return parts.join('，')
+})
+const canQuickFilterStatus = computed(() => !isGlobalEditing.value && stagedChangeOriginals.value.size === 0)
+
+function toggleQuickStatusFilter(target: 'all' | 'pending' | 'ready_review' | 'published') {
+  if (!canQuickFilterStatus.value)
+    return
+  if (target === 'all') {
+    selectedStatus.value = 'all'
+    return
+  }
+  selectedStatus.value = selectedStatus.value === target ? 'all' : target
+}
 
 let termsReloadTimer: number | undefined
 let suppressNextPageReload = false
@@ -654,15 +787,15 @@ function goToLastPage() {
 }
 
 const statusOptions = [
-  { value: 'draft', label: '草稿', color: 'bg-gray-500' },
-  { value: 'pending', label: '待翻译', color: 'bg-yellow-500' },
-  { value: 'ready_review', label: '待校对', color: 'bg-muted' },
-  { value: 'review', label: '待发布', color: 'bg-muted' },
-  { value: 'published', label: '已发布', color: 'bg-green-500' },
+  { value: 'draft', label: '草稿', tone: '' },
+  { value: 'pending', label: '待翻译', tone: 'warning' },
+  { value: 'ready_review', label: '待校对', tone: 'info' },
+  { value: 'review', label: '待发布', tone: 'info' },
+  { value: 'published', label: '已发布', tone: 'success' },
 ]
 
-function getStatusColor(status: string) {
-  return statusOptions.find(o => o.value === status)?.color || 'bg-gray-500'
+function getStatusTone(status: string) {
+  return statusOptions.find(o => o.value === status)?.tone || ''
 }
 
 const showAddTermModal = ref(false)
@@ -748,7 +881,7 @@ async function translateRow(term: TermItem, customPrompt?: string): Promise<'suc
   translatingTerms.value.add(term.id)
   try {
     const outcome = await translationService.translate(term, {
-      template: customPrompt || globalPrompt.value,
+      template: customPrompt || effectivePrompt.value,
       languages,
       placeholderRule: placeholderInstructionForTerm(term),
       isActive: () => ticket.isCurrent(),
@@ -839,7 +972,7 @@ const editableSelectedTerms = computed(() => selectedTermsForBulk.value.filter(t
 const canEnterEditMode = computed(() => selectionMode.value === 'explicit' && editableSelectedTerms.value.length > 0)
 const editModeHint = computed(() => {
   if (selectedCount.value === 0)
-    return '请先勾选需要编辑的未发布词条。'
+    return '勾选未发布词条可批量编辑。'
   if (selectionMode.value === 'all_filtered')
     return '表格编辑不支持跨页全选，请取消全选后逐页勾选。'
   if (editableSelectedTerms.value.length === 0)
@@ -940,7 +1073,8 @@ function batchDiscardStaged() {
 const isBatchTranslating = ref(false)
 const showSettingsModal = ref(false)
 const pendingBatchTranslate = ref(false) // 批量自定义提示词弹窗状态
-const globalPrompt = ref(DEFAULT_TRANSLATION_PROMPT)
+const projectPrompt = ref('')
+const effectivePrompt = computed(() => projectPrompt.value.trim() || defaultPrompt.value)
 
 const isAllSelected = computed(() => {
   return paginatedTerms.value.length > 0 && paginatedTerms.value.every(term => isTermSelected(term))
@@ -1071,8 +1205,8 @@ async function batchTranslate(customPrompt?: string) {
 function openBatchTranslateDialog() {
   if (selectedCount.value === 0)
     return
-  // 预填全局提示词（保留变量占位符，因为批量时每个词条居中注入）
-  tempPrompt.value = globalPrompt.value
+  // 预填当前生效的提示词（保留变量占位符，因为批量时每个词条居中注入）
+  tempPrompt.value = effectivePrompt.value
   pendingBatchTranslate.value = true
 }
 
@@ -1442,7 +1576,70 @@ const activeDrawerTerm = ref<TermItem | null>(null)
 const drawerError = ref('')
 const presentDeletingId = ref<string | null>(null)
 
-function openDrawer(term: TermItem) {
+const translationTableStyle = computed(() => {
+  const leadingWidth = 40 + 96 + TERM_IDENTIFIER_COLUMN_WIDTH + 112
+  const datesWidth = 2 * 144
+  const count = visibleLanguages.value.length
+  return {
+    '--language-width': `clamp(220px, (100cqi - ${leadingWidth}px) / ${Math.max(count, 1)}, 260px)`,
+    '--translation-table-width': `calc(${leadingWidth + datesWidth}px + ${count} * var(--language-width))`,
+  }
+})
+
+const selectionCollapsed = ref(false)
+watch(selectedCount, (count) => {
+  if (!count)
+    selectionCollapsed.value = false
+})
+
+const compareView = useStorage('nexus_workbench_compare_view', true)
+const compactRows = useStorage('nexus_workbench_compact_rows', false)
+
+useEventListener(document, 'keydown', (event) => {
+  if (event.key !== '/' || event.defaultPrevented || event.isComposing || event.ctrlKey || event.metaKey || event.altKey)
+    return
+  if (event.target instanceof HTMLElement && (event.target.isContentEditable || event.target.closest('input,textarea,select,[role="textbox"]')))
+    return
+  if (document.querySelector('[role="dialog"],[role="alertdialog"],[role="menu"],[role="listbox"],[role="combobox"][aria-expanded="true"]'))
+    return
+  const search = document.querySelector<HTMLInputElement>('#term-search:not(:disabled)')
+  if (search) {
+    event.preventDefault()
+    search.focus()
+    search.select()
+  }
+})
+
+const drawerLanguage = ref('')
+
+async function copyTermKey(key: string) {
+  try {
+    await copyText(key)
+    toast.success('已复制 Key', { description: key })
+  }
+  catch {
+    toast.error('无法复制，请手动选中 Key 复制。')
+  }
+}
+
+function openRowDetails(event: MouseEvent, term: TermItem) {
+  if (isGlobalEditing.value || stagedChangeOriginals.value.has(term.id) || window.getSelection()?.toString())
+    return
+  if (!(event.target instanceof Element) || event.target.closest('button,a,input,textarea,select,[role="checkbox"],td:nth-child(-n+2)'))
+    return
+  openDrawer(term, event.target.closest<HTMLElement>('[data-language]')?.dataset.language)
+}
+
+async function resetDrawerDraft() {
+  if (!(await confirmDiscard()))
+    return
+  const original = terms.value.find(row => row.id === activeDrawerTerm.value?.id)
+  if (original)
+    openDrawer(original, drawerLanguage.value)
+}
+
+function openDrawer(term: TermItem, language = '') {
+  drawerLanguage.value = language
   drawerError.value = ''
   // 深拷贝，防止修改立刻反应到外部表格，直到真正保存
   activeDrawerTerm.value = JSON.parse(JSON.stringify(term))
@@ -1481,7 +1678,9 @@ const publishingTerm = ref(false)
 const approvingReview = ref(false)
 
 const showDrawerSaveConfirmModal = ref(false)
-function triggerDrawerSave() {
+const advanceAfterSave = ref(false)
+function triggerDrawerSave(advance = false) {
+  advanceAfterSave.value = advance
   if (isDrawerTermPublished.value && isDrawerDirty.value) {
     showDrawerSaveConfirmModal.value = true
   }
@@ -1501,6 +1700,10 @@ async function saveDrawer() {
     return
   if (!activeDrawerTerm.value)
     return
+  const savedTerm = activeDrawerTerm.value
+  const nextId = advanceAfterSave.value && canNavigateNextDrawer.value
+    ? paginatedTerms.value[activeDrawerIndex.value + 1]?.id
+    : undefined
   savingDrawer.value = true
   drawerError.value = ''
   try {
@@ -1510,10 +1713,25 @@ async function saveDrawer() {
         ...termUpdatePayload(activeDrawerTerm.value),
       },
     })
+    if (activeDrawerTerm.value !== savedTerm)
+      return
     toast.success('更新成功', { description: '词条详情已保存。' })
+    if (nextId !== undefined) {
+      await loadTerms()
+      if (activeDrawerTerm.value !== savedTerm)
+        return
+      const nextTerm = paginatedTerms.value.find(row => row.id === nextId)
+      if (nextTerm && !termsLoadError.value && !loadingTerms.value && !stagedChangeOriginals.value.has(nextId)) {
+        openDrawer(nextTerm, drawerLanguage.value)
+        return
+      }
+      toast.info('下一条已不在当前可编辑列表，请重新选择。')
+    }
+    else {
+      loadTerms()
+    }
     isDrawerOpen.value = false
     activeDrawerTerm.value = null
-    loadTerms()
   }
   catch (e: unknown) {
     drawerError.value = errorMessage(e, '更新失败')
@@ -1637,7 +1855,7 @@ async function translateDrawerTerm() {
   translatingDrawer.value = true
   try {
     const outcome = await translationService.translate(term, {
-      template: globalPrompt.value,
+      template: effectivePrompt.value,
       languages,
       placeholderRule: placeholderInstructionForTerm(term),
       isActive: () => activeDrawerTerm.value === term,
@@ -1669,6 +1887,31 @@ async function closeDrawer() {
     return
   isDrawerOpen.value = false
   activeDrawerTerm.value = null
+}
+
+const activeDrawerIndex = computed(() => {
+  if (!activeDrawerTerm.value)
+    return -1
+  return paginatedTerms.value.findIndex(item => String(item.id) === String(activeDrawerTerm.value!.id))
+})
+const canNavigatePrevDrawer = computed(() => activeDrawerIndex.value > 0)
+const canNavigateNextDrawer = computed(() => activeDrawerIndex.value >= 0 && activeDrawerIndex.value < paginatedTerms.value.length - 1)
+const drawerPositionLabel = computed(() => {
+  if (activeDrawerIndex.value < 0)
+    return ''
+  return `${activeDrawerIndex.value + 1} / ${paginatedTerms.value.length}`
+})
+
+async function navigateDrawer(direction: -1 | 1) {
+  if (showDiscardDialog.value || savingDrawer.value || approvingReview.value || publishingTerm.value || translatingDrawer.value)
+    return
+  const nextIndex = activeDrawerIndex.value + direction
+  const target = paginatedTerms.value[nextIndex]
+  if (!target)
+    return
+  if (isDrawerDirty.value && !(await confirmDiscard()))
+    return
+  openDrawer(target, drawerLanguage.value)
 }
 
 const { bindExcelFileInput, bindJsonFileInput, importingExcel, excelImportStage, triggerExcelImport, triggerJsonImport, importingJson, showObjectImportModal, objectImportText, objectImportLangCode, importingObjectJson, openObjectImportModal, submitObjectImport, handleJsonImport, handleExcelImport } = useTermImport({ projectId, targetLanguages, availableLanguages, sourceLanguageCode, terms, can, loadTerms, BATCH_CREATE_LIMIT })
@@ -1827,7 +2070,7 @@ function resetProjectState() {
   termsLoadError.value = ''
   terms.value = []
   targetLanguages.value = []
-  globalPrompt.value = DEFAULT_TRANSLATION_PROMPT
+  projectPrompt.value = ''
   clearSelectedTerms()
   stagedChangeOriginals.value.clear()
   isGlobalEditing.value = false
@@ -1853,52 +2096,194 @@ function resetProjectState() {
 </script>
 
 <template>
-  <div class="workspace-page @container flex min-w-0 flex-col gap-4">
-    <header class="shrink-0">
-      <div class="flex flex-wrap items-end justify-between gap-x-6 gap-y-3">
-        <div class="min-w-0 space-y-2">
-          <div class="shrink-0">
-            <h1 class="text-xl font-semibold tracking-tight text-foreground">
-              词条工作台
-            </h1>
-          </div>
-
-          <div class="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-2">
-            <!-- Project Switcher -->
-            <UiDropdownMenu>
-              <UiDropdownMenuTrigger as-child>
-                <UiButton variant="outline" class="h-9 max-w-[min(300px,100%)] justify-start gap-2 bg-background px-3" :aria-label="`当前项目 ${currentProject?.name || '加载中...'}`">
-                  <FolderKanban class="size-4 text-primary" />
-                  <span class="truncate text-sm font-medium leading-5" :title="currentProject?.name">{{ currentProject?.name || '加载中...' }}</span>
-                  <ChevronDown class="ml-1 size-3.5 shrink-0 text-muted-foreground" />
-                </UiButton>
-              </UiDropdownMenuTrigger>
-              <UiDropdownMenuContent align="start" class="w-56">
-                <UiDropdownMenuLabel class="text-xs text-muted-foreground">
-                  切换当前工作项目
-                </UiDropdownMenuLabel>
-                <UiDropdownMenuSeparator />
-                <UiDropdownMenuItem
-                  v-for="p in projects" :key="p.id"
-                  class="flex items-center justify-between"
-                  :class="String(p.id) === projectId && 'bg-primary/10 text-primary font-medium'"
-                  @click="router.push({ query: { ...route.query, project: p.id } })"
+  <div :class="{ 'compare-view': compareView }" class="workspace-page term-workspace @container flex min-w-0 flex-col gap-4">
+    <div v-if="selectedCount > 0" class="selection-anchor">
+      <div class="selection-bubble" role="region" aria-label="已选词条操作">
+        <div class="selection-controls">
+          <UiTooltipProvider>
+            <UiTooltip>
+              <UiTooltipTrigger as-child>
+                <UiButton
+                  variant="outline"
+                  size="icon"
+                  class="size-7 rounded-full"
+                  aria-label="取消选中"
+                  title="取消选中"
+                  @click="clearSelectedTerms"
                 >
-                  {{ p.name }}
-                  <CheckCircle2 v-if="String(p.id) === projectId" class="w-3 h-3" />
-                </UiDropdownMenuItem>
-              </UiDropdownMenuContent>
-            </UiDropdownMenu>
+                  <X class="size-3.5" />
+                  <span class="sr-only">取消选中的项</span>
+                </UiButton>
+              </UiTooltipTrigger>
+              <UiTooltipContent>
+                <p>取消选中</p>
+              </UiTooltipContent>
+            </UiTooltip>
+          </UiTooltipProvider>
 
-            <div class="flex min-w-0 items-center gap-2 text-xs">
-              <span class="font-medium text-foreground">{{ targetLanguages.find(lang => lang.code === sourceLanguageCode)?.name || '源语言' }}</span>
-              <ArrowRight aria-hidden="true" class="size-3.5 shrink-0 text-primary" />
-              <span class="shrink-0 text-muted-foreground">{{ Math.max(targetLanguages.length - 1, 0) }} 个目标语种</span>
+          <UiSeparator class="h-5 mx-1" orientation="vertical" />
+
+          <section class="flex shrink-0 items-center gap-x-1 whitespace-nowrap text-sm" role="status">
+            <UiBadge
+              class="min-w-8 justify-center rounded-lg"
+              :aria-label="`${selectedCount} 已选中`"
+            >
+              {{ selectedCount }}
+            </UiBadge>
+            项已选中
+            <span v-if="selectedStatusSummary && !selectionCollapsed" class="ml-2 hidden text-xs text-muted-foreground @min-[46rem]:inline">{{ selectedStatusSummary }}</span>
+          </section>
+
+          <UiButton variant="ghost" size="icon" class="size-7 shrink-0 rounded-full" :aria-expanded="!selectionCollapsed" :aria-label="selectionCollapsed ? '展开批量操作' : '收起批量操作'" @click="selectionCollapsed = !selectionCollapsed">
+            <ChevronDown class="size-4" :class="{ 'rotate-180': !selectionCollapsed }" />
+          </UiButton>
+          <div v-show="!selectionCollapsed" class="selection-actions">
+            <UiButton v-permission="'term.export'" variant="outline" size="sm" :disabled="hasUnsavedChanges" @click="openExportModal('pairs')">
+              <Copy class="mr-1.5 size-3.5" />
+              复制键值对
+            </UiButton>
+            <!-- Split Batch Translate Button: Developer cannot self-translate -->
+            <div v-permission="'term.translate'" class="inline-flex items-center rounded-md shadow-xs">
+              <UiButton v-permission="'term.translate'" variant="default" size="sm" :disabled="isBatchTranslating" class="rounded-r-none" @click="batchTranslate()">
+                <Loader2 v-if="isBatchTranslating" class="w-3.5 h-3.5 mr-1.5 animate-spin" />
+                <Wand2 v-else class="w-3.5 h-3.5 mr-1.5" />
+                AI 批量翻译
+              </UiButton>
+              <UiTooltipProvider>
+                <UiTooltip>
+                  <UiTooltipTrigger as-child>
+                    <UiButton v-permission="'term.translate'" variant="default" size="sm" :disabled="isBatchTranslating" class="rounded-l-none border-l border-primary-foreground/20 px-1.5" aria-label="自定义提示词批量翻译" @click="openBatchTranslateDialog">
+                      <ChevronDown class="w-3.5 h-3.5" />
+                    </UiButton>
+                  </UiTooltipTrigger>
+                  <UiTooltipContent>自定义提示词批量翻译</UiTooltipContent>
+                </UiTooltip>
+              </UiTooltipProvider>
             </div>
+
+            <template v-if="stagedSelectedIds.length > 0">
+              <UiButton
+                v-permission="'term.translate'"
+                variant="outline"
+                size="sm"
+                class="action-tone-success"
+                @click="batchPersistStaged"
+              >
+                <CheckCircle2 class="w-3.5 h-3.5 mr-1.5" />
+                采纳 AI 建议 ({{ stagedSelectedIds.length }})
+              </UiButton>
+              <UiButton
+                variant="outline"
+                size="sm"
+                class="action-tone-danger"
+                @click="batchDiscardStaged"
+              >
+                <RotateCcw class="w-3.5 h-3.5 mr-1.5" />
+                舍弃 AI 建议
+              </UiButton>
+              <UiSeparator class="h-5 mx-1" orientation="vertical" />
+            </template>
+
+            <UiButton
+              v-permission="'term.review'"
+              variant="outline"
+              size="sm"
+              :disabled="isAnyBulkActionBusy || reviewableSelectedCount === 0"
+              class="border-border text-foreground hover:bg-muted dark:hover:bg-muted disabled:opacity-50 disabled:cursor-not-allowed"
+              @click="batchApproveReview"
+            >
+              <Loader2 v-if="isBulkActionBusy('approve_review')" class="w-3.5 h-3.5 mr-1.5 animate-spin" />
+              <CheckCircle2 v-else class="w-3.5 h-3.5 mr-1.5" />
+              批量校对通过 {{ reviewableSelectedCount > 0 ? `(${reviewableSelectedCount})` : '' }}
+            </UiButton>
+
+            <UiButton
+              v-permission="'term.publish'"
+              variant="outline"
+              size="sm"
+              :disabled="isAnyBulkActionBusy || publishableSelectedCount === 0"
+              class="action-tone-success disabled:cursor-not-allowed"
+              @click="triggerBatchPublish"
+            >
+              <Loader2 v-if="isBulkActionBusy('publish')" class="w-3.5 h-3.5 mr-1.5 animate-spin" />
+              <CheckCircle2 v-else class="w-3.5 h-3.5 mr-1.5" />
+              批量发布 {{ publishableSelectedCount > 0 ? `(${publishableSelectedCount})` : '' }}
+            </UiButton>
+
+            <UiButton v-permission="'term.delete'" variant="destructive" size="sm" :disabled="isAnyBulkActionBusy || deletableSelectedCount === 0" @click="batchDelete">
+              <Loader2 v-if="isBulkActionBusy('delete')" class="w-3.5 h-3.5 mr-1.5 animate-spin" />
+              <Trash2 v-else class="w-3.5 h-3.5 mr-1.5" />
+              批量删除
+            </UiButton>
           </div>
         </div>
+        <div v-show="!selectionCollapsed">
+          <p v-if="editModeHint" class="px-3 pb-2 text-center text-xs text-muted-foreground" role="status">
+            {{ editModeHint }}
+          </p>
+          <div
+            v-if="canSelectAllFiltered"
+            class="flex flex-wrap items-center justify-center gap-2 border-t border-primary/15 bg-primary/[0.04] px-3 py-2 text-sm text-muted-foreground"
+          >
+            <span>已选择当前页 {{ paginatedTerms.length }} 条。</span>
+            <UiButton variant="link" size="sm" class="h-auto px-1 py-0 !text-foreground font-medium underline decoration-primary/60 underline-offset-4 hover:!text-foreground hover:decoration-primary dark:!text-foreground dark:hover:!text-foreground" @click="selectAllFilteredTerms">
+              选择符合当前筛选条件的全部 {{ totalTerms }} 条
+            </UiButton>
+          </div>
+          <div
+            v-else-if="selectionMode === 'all_filtered'"
+            class="flex flex-wrap items-center justify-center gap-2 border-t border-primary/15 bg-primary/[0.04] px-3 py-2 text-sm text-muted-foreground"
+          >
+            <span>
+              已选择符合当前筛选条件的全部 {{ selectedCount }} 条
+              <template v-if="excludedTermIds.length > 0">（已排除 {{ excludedTermIds.length }} 条）</template>。
+            </span>
+            <UiButton variant="link" size="sm" class="h-auto px-1 py-0 !text-foreground font-medium underline decoration-primary/60 underline-offset-4 hover:!text-foreground hover:decoration-primary dark:!text-foreground dark:hover:!text-foreground" @click="clearSelectedTerms">
+              取消跨页全选
+            </UiButton>
+          </div>
+        </div>
+      </div>
+    </div>
+    <header class="workbench-heading shrink-0">
+      <div class="project-bar flex flex-wrap items-center justify-between gap-2">
+        <div class="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-2">
+          <!-- Project Switcher -->
+          <UiDropdownMenu>
+            <UiDropdownMenuTrigger as-child>
+              <UiButton variant="ghost" class="h-9 max-w-[min(300px,100%)] justify-start gap-2 px-2" :aria-label="`当前项目 ${currentProject?.name || '加载中...'}`">
+                <FolderKanban class="size-4 text-primary" />
+                <span class="truncate text-sm font-medium leading-5" :title="currentProject?.name">{{ currentProject?.name || '加载中...' }}</span>
+                <ChevronDown class="ml-1 size-3.5 shrink-0 text-muted-foreground" />
+              </UiButton>
+            </UiDropdownMenuTrigger>
+            <UiDropdownMenuContent align="start" class="w-56">
+              <UiDropdownMenuLabel class="text-xs text-muted-foreground">
+                切换当前工作项目
+              </UiDropdownMenuLabel>
+              <UiDropdownMenuSeparator />
+              <UiDropdownMenuItem
+                v-for="p in projects" :key="p.id"
+                class="flex items-center justify-between"
+                :class="String(p.id) === projectId && 'bg-primary/10 text-primary font-medium'"
+                @click="router.push({ query: { ...route.query, project: p.id } })"
+              >
+                {{ p.name }}
+                <CheckCircle2 v-if="String(p.id) === projectId" class="w-3 h-3" />
+              </UiDropdownMenuItem>
+            </UiDropdownMenuContent>
+          </UiDropdownMenu>
 
+          <div class="flex min-w-0 items-center gap-2 border-l pl-4 text-xs">
+            <span class="font-medium text-foreground">{{ targetLanguages.find(lang => lang.code === sourceLanguageCode)?.name || '源语言' }}</span>
+            <ArrowRight aria-hidden="true" class="size-3.5 shrink-0 text-primary" />
+            <span class="shrink-0 text-muted-foreground">{{ Math.max(targetLanguages.length - 1, 0) }} 个目标语种</span>
+          </div>
+        </div>
         <div class="flex min-w-0 flex-wrap items-center gap-2">
+          <UiButton v-permission="'project.prompt'" variant="ghost" class="gap-2" :disabled="!projectId" @click="showSettingsModal = true">
+            <Wand2 class="size-4 text-primary" />项目提示词
+          </UiButton>
           <input
             :ref="bindExcelFileInput"
             type="file"
@@ -1914,10 +2299,19 @@ function resetProjectState() {
             class="hidden"
             @change="handleJsonImport"
           >
+          <UiButton
+            variant="ghost"
+            class="justify-center gap-2"
+            :disabled="!projectId"
+            @click="openLocaleReleaseDialog"
+          >
+            <Globe class="size-4 text-primary" />
+            线上语言文件
+          </UiButton>
           <UiDropdownMenu>
             <UiDropdownMenuTrigger as-child>
               <UiButton
-                variant="outline"
+                variant="ghost"
                 class="justify-center gap-2"
                 :disabled="importingExcel"
                 :aria-label="importingExcel ? excelImportStage : '打开工作台工具箱'"
@@ -1928,100 +2322,115 @@ function resetProjectState() {
                 <ChevronDown v-if="!importingExcel" class="size-3.5 opacity-50" />
               </UiButton>
             </UiDropdownMenuTrigger>
-            <UiDropdownMenuContent align="end" class="w-80 max-w-[var(--reka-dropdown-menu-content-available-width)] p-1.5">
-              <UiDropdownMenuLabel class="px-2 py-2">
-                <span class="block text-sm font-semibold text-foreground">工作台工具箱</span>
-                <span class="mt-0.5 block text-xs font-normal text-muted-foreground">集中处理批量录入、数据导出和项目维护</span>
+            <UiDropdownMenuContent align="end" :collision-padding="10" class="term-toolbox max-w-[calc(100vw-20px)] rounded-xl p-2">
+              <UiDropdownMenuLabel class="sr-only">
+                工作台工具箱
               </UiDropdownMenuLabel>
-              <UiDropdownMenuSeparator />
-              <template v-if="can(['term.import', 'term.export'])">
-                <UiDropdownMenuLabel v-if="can('term.import')" class="px-2 pb-1 pt-2 text-xs font-medium text-muted-foreground">
+              <div v-if="can('term.import')" role="group" aria-label="批量录入">
+                <UiDropdownMenuLabel class="px-2 py-1.5 text-xs text-muted-foreground">
                   批量录入
                 </UiDropdownMenuLabel>
-                <UiDropdownMenuItem v-permission="'term.import'" class="items-start gap-3 px-2 py-2.5" :disabled="importingJson || isGlobalEditing" @click="triggerJsonImport">
+                <UiDropdownMenuItem v-permission="'term.import'" class="items-start gap-2 rounded-lg px-2 py-2" :disabled="importingJson || isGlobalEditing" @click="triggerJsonImport">
                   <Loader2 v-if="importingJson" class="mt-0.5 size-4 shrink-0 animate-spin" />
-                  <Upload v-else class="mt-0.5 size-4 shrink-0 text-muted-foreground" />
+                  <Upload v-else class="mt-0.5 size-4 shrink-0 text-primary" />
                   <span class="min-w-0">
                     <span class="block text-sm font-medium">{{ importingJson ? '正在导入 JSON' : '导入多语言 JSON' }}</span>
                     <span class="mt-0.5 block text-xs text-muted-foreground">一次选择多个语言文件并合并词条</span>
                   </span>
                 </UiDropdownMenuItem>
-                <UiDropdownMenuItem v-permission="'term.import'" class="items-start gap-3 px-2 py-2.5" :disabled="importingObjectJson || isGlobalEditing" @click="openObjectImportModal">
+                <UiDropdownMenuItem v-permission="'term.import'" class="items-start gap-2 rounded-lg px-2 py-2" :disabled="importingObjectJson || isGlobalEditing" @click="openObjectImportModal">
                   <Loader2 v-if="importingObjectJson" class="mt-0.5 size-4 shrink-0 animate-spin" />
-                  <Copy v-else class="mt-0.5 size-4 shrink-0 text-muted-foreground" />
+                  <Copy v-else class="mt-0.5 size-4 shrink-0 text-primary" />
                   <span class="min-w-0">
                     <span class="block text-sm font-medium">粘贴对象</span>
                     <span class="mt-0.5 block text-xs text-muted-foreground">粘贴代码对象并导入指定语言</span>
                   </span>
                 </UiDropdownMenuItem>
-                <UiDropdownMenuItem v-permission="'term.import'" class="items-start gap-3 px-2 py-2.5" :disabled="isGlobalEditing || importingExcel" @click="triggerExcelImport">
+                <UiDropdownMenuItem v-permission="'term.import'" class="items-start gap-2 rounded-lg px-2 py-2" :disabled="isGlobalEditing || importingExcel" @click="triggerExcelImport">
                   <Loader2 v-if="importingExcel" class="mt-0.5 size-4 shrink-0 animate-spin" />
-                  <Upload v-else class="mt-0.5 size-4 shrink-0 text-muted-foreground" />
+                  <Upload v-else class="mt-0.5 size-4 shrink-0 text-primary" />
                   <span class="min-w-0">
                     <span class="block text-sm font-medium">{{ importingExcel ? '正在导入 Excel' : '导入 Excel' }}</span>
                     <span class="mt-0.5 block text-xs text-muted-foreground">从表格批量创建词条和译文</span>
                   </span>
                 </UiDropdownMenuItem>
-                <UiDropdownMenuSeparator v-if="can('term.import')" />
-                <UiDropdownMenuLabel v-if="can('term.export')" class="px-2 pb-1 pt-2 text-xs font-medium text-muted-foreground">
-                  数据导出
+              </div>
+              <div role="group" aria-label="导出与发布">
+                <UiDropdownMenuLabel class="px-2 py-1.5 text-xs text-muted-foreground">
+                  导出与发布
                 </UiDropdownMenuLabel>
-                <UiDropdownMenuItem v-permission="'term.export'" class="items-start gap-3 px-2 py-2.5" @click="openExportModal()">
-                  <Download class="mt-0.5 size-4 shrink-0 text-muted-foreground" />
+                <UiDropdownMenuItem v-permission="'term.export'" class="items-start gap-2 rounded-lg px-2 py-2" @click="openExportModal()">
+                  <Download class="mt-0.5 size-4 shrink-0 text-primary" />
                   <span class="min-w-0">
                     <span class="block text-sm font-medium">导出多语言 JSON</span>
                     <span class="mt-0.5 block text-xs text-muted-foreground">按语言生成文件并打包为 ZIP</span>
                   </span>
                 </UiDropdownMenuItem>
-                <UiDropdownMenuItem v-permission="'term.export'" :disabled="isExportingExcel" class="items-start gap-3 px-2 py-2.5" @click="exportToExcel">
+                <UiDropdownMenuItem v-permission="'term.export'" :disabled="isExportingExcel" class="items-start gap-2 rounded-lg px-2 py-2" @click="exportToExcel">
                   <Loader2 v-if="isExportingExcel" class="mt-0.5 size-4 shrink-0 animate-spin text-muted-foreground" />
-                  <Download v-else class="mt-0.5 size-4 shrink-0 text-muted-foreground" />
+                  <Download v-else class="mt-0.5 size-4 shrink-0 text-primary" />
                   <span class="min-w-0">
                     <span class="block text-sm font-medium">导出为 Excel</span>
                     <span class="mt-0.5 block text-xs text-muted-foreground">导出筛选结果或当前选中词条</span>
                   </span>
                 </UiDropdownMenuItem>
-              </template>
-              <UiDropdownMenuSeparator v-if="can('term.import')" />
-              <UiDropdownMenuItem class="items-start gap-3 px-2 py-2.5" @click="openLocaleReleaseDialog">
-                <Download class="mt-0.5 size-4 shrink-0 text-muted-foreground" />
-                <span class="min-w-0">
-                  <span class="block text-sm font-medium">线上语言文件</span>
-                  <span class="mt-0.5 block text-xs text-muted-foreground">查看公开链接与手动发布的版本</span>
-                </span>
-              </UiDropdownMenuItem>
-              <UiDropdownMenuSeparator />
-              <UiDropdownMenuLabel class="px-2 pb-1 pt-2 text-xs font-medium text-muted-foreground">
-                词条与项目
-              </UiDropdownMenuLabel>
-              <UiDropdownMenuItem v-permission="'term.create'" class="items-start gap-3 px-2 py-2.5" :disabled="isGlobalEditing" @click="openBatchAddDialog">
-                <ListPlus class="mt-0.5 size-4 shrink-0 text-muted-foreground" />
-                <span class="min-w-0">
-                  <span class="block text-sm font-medium">快捷批量创建</span>
-                  <span class="mt-0.5 block text-xs text-muted-foreground">粘贴多行原文，预览后统一创建</span>
-                </span>
-              </UiDropdownMenuItem>
-              <UiDropdownMenuItem
-                v-permission="'logs.view'"
-                class="items-start gap-3 px-2 py-2.5"
-                @click="router.push({ path: '/project-logs', query: { project: projectId } })"
-              >
-                <Activity class="mt-0.5 size-4 shrink-0 text-muted-foreground" />
-                <span class="min-w-0">
-                  <span class="block text-sm font-medium">操作日志</span>
-                  <span class="mt-0.5 block text-xs text-muted-foreground">查看项目内词条的变更记录</span>
-                </span>
-              </UiDropdownMenuItem>
-              <UiDropdownMenuItem v-permission="'project.prompt'" class="items-start gap-3 px-2 py-2.5" @click="showSettingsModal = true">
-                <Wand2 class="mt-0.5 size-4 shrink-0 text-muted-foreground" />
-                <span class="min-w-0">
-                  <span class="block text-sm font-medium">AI 提示词配置</span>
-                  <span class="mt-0.5 block text-xs text-muted-foreground">调整当前项目的 AI 翻译规则</span>
-                </span>
-              </UiDropdownMenuItem>
+                <UiDropdownMenuItem class="items-start gap-2 rounded-lg px-2 py-2" @click="openLocaleReleaseDialog">
+                  <Globe class="mt-0.5 size-4 shrink-0 text-primary" />
+                  <span class="min-w-0">
+                    <span class="block text-sm font-medium">线上语言文件</span>
+                    <span class="mt-0.5 block text-xs text-muted-foreground">查看公开链接与手动发布的版本</span>
+                  </span>
+                </UiDropdownMenuItem>
+              </div>
+              <div v-if="can(['term.create', 'logs.view', 'project.prompt'])" role="group" aria-label="词条与项目">
+                <UiDropdownMenuLabel class="px-2 py-1.5 text-xs text-muted-foreground">
+                  词条与项目
+                </UiDropdownMenuLabel>
+                <UiDropdownMenuItem v-permission="'term.create'" class="items-start gap-2 rounded-lg px-2 py-2" :disabled="isGlobalEditing" @click="openBatchAddDialog">
+                  <ListPlus class="mt-0.5 size-4 shrink-0 text-primary" />
+                  <span class="min-w-0">
+                    <span class="block text-sm font-medium">快捷批量创建</span>
+                    <span class="mt-0.5 block text-xs text-muted-foreground">粘贴多行原文，预览后统一创建</span>
+                  </span>
+                </UiDropdownMenuItem>
+                <UiDropdownMenuItem
+                  v-permission="'logs.view'"
+                  class="items-start gap-2 rounded-lg px-2 py-2"
+                  @click="router.push({ path: '/project-logs', query: { project: projectId } })"
+                >
+                  <Activity class="mt-0.5 size-4 shrink-0 text-primary" />
+                  <span class="min-w-0">
+                    <span class="block text-sm font-medium">操作日志</span>
+                    <span class="mt-0.5 block text-xs text-muted-foreground">查看项目内词条的变更记录</span>
+                  </span>
+                </UiDropdownMenuItem>
+                <UiDropdownMenuItem v-permission="'project.prompt'" class="items-start gap-2 rounded-lg px-2 py-2" @click="showSettingsModal = true">
+                  <Wand2 class="mt-0.5 size-4 shrink-0 text-primary" />
+                  <span class="min-w-0">
+                    <span class="block text-sm font-medium">AI 提示词配置</span>
+                    <span class="mt-0.5 block text-xs text-muted-foreground">调整当前项目的 AI 翻译规则</span>
+                  </span>
+                </UiDropdownMenuItem>
+              </div>
             </UiDropdownMenuContent>
           </UiDropdownMenu>
-
+        </div>
+      </div>
+      <div class="flex flex-wrap items-center justify-between gap-3 pt-5">
+        <div class="flex flex-wrap items-center gap-4">
+          <h1 class="text-2xl font-semibold tracking-tight text-foreground">
+            词条工作台
+          </h1>
+          <div class="view-switch" role="group" aria-label="词条视图">
+            <button type="button" :aria-pressed="compareView" @click="compareView = true">
+              <LayoutList />对照
+            </button>
+            <button type="button" :aria-pressed="!compareView" @click="compareView = false">
+              <Table2 />表格
+            </button>
+          </div>
+        </div>
+        <div class="flex flex-wrap items-center gap-2">
           <UiButton
             v-if="!isGlobalEditing"
             v-permission="'term.edit'"
@@ -2072,54 +2481,70 @@ function resetProjectState() {
     </header>
 
     <!-- 顶栏过滤器和批量操作栏 -->
-    <section aria-label="词条列表" class="workspace-panel translation-table min-w-0 overflow-hidden">
-      <dl aria-label="项目词条统计" class="grid grid-cols-2 gap-x-3 gap-y-1 border-b border-border bg-muted/30 px-3 py-2 text-xs @min-[38rem]:flex @min-[38rem]:gap-6">
-        <div class="flex items-baseline gap-2">
-          <dt class="text-muted-foreground">
-            词条总量
-          </dt>
-          <dd class="text-sm font-semibold tabular-nums">
-            {{ projectSummary.total }}
-          </dd>
-        </div>
-        <div class="flex items-baseline gap-2">
-          <dt class="text-muted-foreground">
-            待补译
-          </dt>
-          <dd class="text-sm font-semibold tabular-nums">
-            {{ pendingTermCount }}
-          </dd>
-        </div>
-        <div class="flex items-baseline gap-2">
-          <dt class="text-muted-foreground">
-            可校对
-          </dt>
-          <dd class="text-sm font-semibold tabular-nums">
-            {{ readyTermCount }}
-          </dd>
-        </div>
-        <div data-tone="success" class="flex items-center gap-2">
-          <dt class="shrink-0 text-muted-foreground">
-            已发布
-          </dt>
-          <dd class="flex items-center gap-2 text-sm font-semibold tabular-nums">
-            {{ publishedRate }}%
-            <span aria-hidden="true" class="hidden h-1.5 w-12 overflow-hidden rounded-full bg-muted @min-[38rem]:block">
-              <span class="detail-progress block h-full rounded-full" :style="{ width: `${publishedRate}%` }" />
-            </span>
-          </dd>
-        </div>
-      </dl>
+    <div role="group" aria-label="项目词条统计与状态快捷筛选" class="term-stats workspace-panel grid grid-cols-2 gap-2 border-b border-border bg-muted/30 p-2 text-xs @min-[46rem]:grid-cols-4">
+      <button
+        type="button"
+        class="flex items-baseline gap-2 rounded-md px-2 py-1 transition-colors hover:bg-background/80 disabled:cursor-not-allowed disabled:opacity-60"
+        :class="selectedStatus === 'all' ? 'bg-background font-medium text-foreground shadow-2xs ring-1 ring-border' : 'text-muted-foreground'"
+        :aria-pressed="selectedStatus === 'all'"
+        :disabled="!canQuickFilterStatus"
+        @click="toggleQuickStatusFilter('all')"
+      >
+        <span><Layers />词条总量</span>
+        <span class="text-sm font-semibold tabular-nums text-foreground">{{ projectSummary.total }}</span>
+      </button>
+      <button
+        type="button"
+        class="flex items-baseline gap-2 rounded-md px-2 py-1 transition-colors hover:bg-background/80 disabled:cursor-not-allowed disabled:opacity-60"
+        :class="selectedStatus === 'pending' ? 'bg-accent text-accent-foreground ring-1 ring-primary/25' : 'text-muted-foreground'"
+        :aria-pressed="selectedStatus === 'pending'"
+        :disabled="!canQuickFilterStatus"
+        @click="toggleQuickStatusFilter('pending')"
+      >
+        <span><Languages />待补译</span>
+        <span class="text-sm font-semibold tabular-nums" :class="selectedStatus === 'pending' ? 'text-accent-foreground' : 'text-foreground'">{{ pendingTermCount }}</span>
+      </button>
+      <button
+        type="button"
+        class="flex items-baseline gap-2 rounded-md px-2 py-1 transition-colors hover:bg-background/80 disabled:cursor-not-allowed disabled:opacity-60"
+        :class="selectedStatus === 'ready_review' ? 'bg-accent text-accent-foreground ring-1 ring-primary/25' : 'text-muted-foreground'"
+        :aria-pressed="selectedStatus === 'ready_review'"
+        :disabled="!canQuickFilterStatus"
+        @click="toggleQuickStatusFilter('ready_review')"
+      >
+        <span><ClipboardCheck />可校对</span>
+        <span class="text-sm font-semibold tabular-nums" :class="selectedStatus === 'ready_review' ? 'text-accent-foreground' : 'text-foreground'">{{ readyTermCount }}</span>
+      </button>
+      <button
+        type="button"
+        data-tone="success"
+        class="flex items-center gap-2 rounded-md px-2 py-1 transition-colors hover:bg-background/80 disabled:cursor-not-allowed disabled:opacity-60"
+        :class="selectedStatus === 'published' ? 'bg-accent text-accent-foreground ring-1 ring-primary/25' : 'text-muted-foreground'"
+        :aria-pressed="selectedStatus === 'published'"
+        :disabled="!canQuickFilterStatus"
+        @click="toggleQuickStatusFilter('published')"
+      >
+        <span class="shrink-0"><CheckCircle2 />已发布</span>
+        <span class="flex items-center gap-2 text-sm font-semibold tabular-nums" :class="selectedStatus === 'published' ? 'text-accent-foreground' : 'text-foreground'">
+          {{ publishedRate }}%
+          <span aria-hidden="true" class="hidden h-1.5 w-12 overflow-hidden rounded-full bg-muted @min-[38rem]:block">
+            <span class="detail-progress block h-full rounded-full" :style="{ width: `${publishedRate}%` }" />
+          </span>
+        </span>
+      </button>
+    </div>
+    <section aria-label="词条列表" :class="{ 'is-compact': compactRows }" class="workspace-panel translation-table min-w-0 overflow-hidden">
       <div role="group" aria-label="筛选词条" class="grid grid-cols-2 gap-2 p-3 @min-[46rem]:grid-cols-[minmax(0,2fr)_repeat(4,minmax(0,1fr))]">
         <div class="relative col-span-2 @min-[46rem]:col-span-1">
           <label for="term-search" class="sr-only">搜索 Key 或模块</label>
           <Search class="absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
           <UiInput
-            id="term-search"
-            v-model="searchQuery" :disabled="isGlobalEditing || stagedChangeOriginals.size > 0"
+            id="term-search" v-model="searchQuery"
+            aria-keyshortcuts="/" :disabled="isGlobalEditing || stagedChangeOriginals.size > 0"
             placeholder="搜索 Key 或模块"
             class="h-9 bg-background pl-9 pr-9"
           />
+          <kbd v-if="!searchQuery && !isGlobalEditing && !stagedChangeOriginals.size" aria-hidden="true" class="pointer-events-none absolute right-2 top-2 rounded border bg-muted px-1.5 text-xs text-muted-foreground">/</kbd>
           <UiButton v-if="searchQuery" type="button" variant="ghost" size="icon" class="absolute right-1 top-1/2 size-7 -translate-y-1/2 text-muted-foreground" :disabled="isGlobalEditing || stagedChangeOriginals.size > 0" aria-label="清除 Key 或模块搜索" @click="clearSearchField('key')">
             <X class="size-3.5" />
           </UiButton>
@@ -2178,185 +2603,117 @@ function resetProjectState() {
         </UiSelect>
       </div>
 
-      <!-- 筛选状态 / 批量操作栏：保持固定高度，避免选择时页面跳动 -->
       <div class="border-t border-border/70 bg-muted/25">
-        <div
-          v-if="selectedCount > 0"
-          class="flex min-h-11 items-center gap-x-2 overflow-x-auto px-3 py-1.5"
-        >
-          <UiTooltipProvider>
-            <UiTooltip>
-              <UiTooltipTrigger as-child>
-                <UiButton
-                  variant="outline"
-                  size="icon"
-                  class="size-7 rounded-full"
-                  aria-label="取消选中"
-                  title="取消选中"
-                  @click="clearSelectedTerms"
-                >
-                  <X class="size-3.5" />
-                  <span class="sr-only">取消选中的项</span>
-                </UiButton>
-              </UiTooltipTrigger>
-              <UiTooltipContent>
-                <p>取消选中</p>
-              </UiTooltipContent>
-            </UiTooltip>
-          </UiTooltipProvider>
-
-          <UiSeparator class="h-5 mx-1" orientation="vertical" />
-
-          <section class="flex shrink-0 items-center gap-x-1 whitespace-nowrap text-sm">
-            <UiBadge
-              class="min-w-8 justify-center rounded-lg"
-              :aria-label="`${selectedCount} 已选中`"
-            >
-              {{ selectedCount }}
-            </UiBadge>
-            项已选中
-            <span v-if="selectedStatusSummary" class="ml-2 text-xs text-muted-foreground">{{ selectedStatusSummary }}</span>
-          </section>
-
-          <UiSeparator class="h-5 mx-1" orientation="vertical" />
-
-          <div class="flex items-center gap-x-2 whitespace-nowrap">
-            <UiButton v-permission="'term.export'" variant="outline" size="sm" :disabled="hasUnsavedChanges" @click="openExportModal('pairs')">
-              <Copy class="mr-1.5 size-3.5" />
-              复制键值对
-            </UiButton>
-            <!-- Split Batch Translate Button: Developer cannot self-translate -->
-            <div v-permission="'term.translate'" class="inline-flex items-center rounded-md shadow-xs">
-              <UiButton v-permission="'term.translate'" variant="default" size="sm" :disabled="isBatchTranslating" class="rounded-r-none" @click="batchTranslate()">
-                <Loader2 v-if="isBatchTranslating" class="w-3.5 h-3.5 mr-1.5 animate-spin" />
-                <Wand2 v-else class="w-3.5 h-3.5 mr-1.5" />
-                AI 批量翻译
-              </UiButton>
-              <UiTooltipProvider>
-                <UiTooltip>
-                  <UiTooltipTrigger as-child>
-                    <UiButton v-permission="'term.translate'" variant="default" size="sm" :disabled="isBatchTranslating" class="rounded-l-none border-l border-primary-foreground/20 px-1.5" aria-label="自定义提示词批量翻译" @click="openBatchTranslateDialog">
-                      <ChevronDown class="w-3.5 h-3.5" />
-                    </UiButton>
-                  </UiTooltipTrigger>
-                  <UiTooltipContent>自定义提示词批量翻译</UiTooltipContent>
-                </UiTooltip>
-              </UiTooltipProvider>
-            </div>
-
-            <template v-if="stagedSelectedIds.length > 0">
-              <UiButton
-                v-permission="'term.translate'"
-                variant="outline"
-                size="sm"
-                class="border-green-500 text-green-600 hover:bg-green-50 dark:hover:bg-green-950/30"
-                @click="batchPersistStaged"
-              >
-                <CheckCircle2 class="w-3.5 h-3.5 mr-1.5" />
-                采纳 AI 建议 ({{ stagedSelectedIds.length }})
-              </UiButton>
-              <UiButton
-                variant="outline"
-                size="sm"
-                class="border-red-500 text-red-600 hover:bg-red-50 dark:hover:bg-red-950/30"
-                @click="batchDiscardStaged"
-              >
-                <RotateCcw class="w-3.5 h-3.5 mr-1.5" />
-                舍弃 AI 建议
-              </UiButton>
-              <UiSeparator class="h-5 mx-1" orientation="vertical" />
-            </template>
-
-            <UiButton
-              v-permission="'term.review'"
-              variant="outline"
-              size="sm"
-              :disabled="isAnyBulkActionBusy || reviewableSelectedCount === 0"
-              class="border-border text-foreground hover:bg-muted dark:hover:bg-muted disabled:opacity-50 disabled:cursor-not-allowed"
-              @click="batchApproveReview"
-            >
-              <Loader2 v-if="isBulkActionBusy('approve_review')" class="w-3.5 h-3.5 mr-1.5 animate-spin" />
-              <CheckCircle2 v-else class="w-3.5 h-3.5 mr-1.5" />
-              批量校对通过 {{ reviewableSelectedCount > 0 ? `(${reviewableSelectedCount})` : '' }}
-            </UiButton>
-
-            <UiButton
-              v-permission="'term.publish'"
-              variant="outline"
-              size="sm"
-              :disabled="isAnyBulkActionBusy || publishableSelectedCount === 0"
-              class="border-green-500 text-green-600 hover:bg-green-50 dark:hover:bg-green-950 disabled:opacity-50 disabled:cursor-not-allowed"
-              @click="triggerBatchPublish"
-            >
-              <Loader2 v-if="isBulkActionBusy('publish')" class="w-3.5 h-3.5 mr-1.5 animate-spin" />
-              <CheckCircle2 v-else class="w-3.5 h-3.5 mr-1.5" />
-              批量发布 {{ publishableSelectedCount > 0 ? `(${publishableSelectedCount})` : '' }}
-            </UiButton>
-
-            <UiButton v-permission="'term.delete'" variant="destructive" size="sm" :disabled="isAnyBulkActionBusy || deletableSelectedCount === 0" @click="batchDelete">
-              <Loader2 v-if="isBulkActionBusy('delete')" class="w-3.5 h-3.5 mr-1.5 animate-spin" />
-              <Trash2 v-else class="w-3.5 h-3.5 mr-1.5" />
-              批量删除
-            </UiButton>
-          </div>
-        </div>
-        <div v-else class="flex min-h-11 flex-wrap items-center justify-between gap-x-3 gap-y-1 px-3 py-1.5 text-xs text-muted-foreground">
+        <div class="flex min-h-11 flex-wrap items-center justify-between gap-x-3 gap-y-1.5 px-3 py-1.5 text-xs text-muted-foreground">
           <div class="flex flex-wrap items-center gap-x-3 gap-y-1">
             <span v-if="hasActiveFilters" class="font-medium tabular-nums text-foreground" role="status">筛选结果 {{ totalTerms }} / {{ projectSummary.total }} 条</span>
-            <span id="table-edit-hint">{{ editModeHint }}</span>
+            <span v-if="!isGlobalEditing && !stagedChangeOriginals.size">点击译文定位语种</span>
+            <span>勾选未发布词条可批量编辑。</span>
+            <span id="table-edit-hint" class="sr-only">{{ editModeHint }}</span>
           </div>
-          <UiButton v-if="hasActiveFilters" variant="ghost" size="sm" class="h-7 px-2 text-xs" :disabled="isGlobalEditing || stagedChangeOriginals.size > 0" @click="clearAllFilters">
-            <X class="mr-1 size-3.5" />
-            清除全部筛选
-          </UiButton>
-          <span v-else-if="targetLanguages.length > 0" class="inline-flex items-center gap-1 @min-[38rem]:hidden">
-            <ArrowLeftRight aria-hidden="true" class="size-3.5" />
-            横滑查看译文
-          </span>
+          <div class="flex flex-wrap items-center gap-2">
+            <UiButton variant="outline" size="sm" class="h-7 gap-1.5 px-2 text-xs" :aria-pressed="compactRows" aria-label="紧凑行高" @click="compactRows = !compactRows">
+              <Rows3 class="size-3.5" />{{ compactRows ? '紧凑' : '标准' }}
+            </UiButton>
+            <UiButton v-if="hasActiveFilters" variant="ghost" size="sm" class="h-7 px-2 text-xs" :disabled="isGlobalEditing || stagedChangeOriginals.size > 0" @click="clearAllFilters">
+              <X class="mr-1 size-3.5" />
+              清除全部筛选
+            </UiButton>
+            <UiButton
+              v-if="!compareView && targetLanguages.length > 1 && sourceLanguage"
+              type="button"
+              variant="outline"
+              size="sm"
+              class="hidden h-7 gap-1.5 px-2.5 text-xs xl:inline-flex"
+              :class="isSourcePinned ? 'border-primary/40 bg-accent text-accent-foreground hover:bg-accent' : 'bg-background'"
+              :aria-pressed="isSourcePinned"
+              @click="pinSourceColumn = !pinSourceColumn"
+            >
+              <Pin class="size-3.5" />
+              {{ isSourcePinned ? '已固定原文列' : '固定原文列' }}
+            </UiButton>
+            <UiPopover v-if="targetLanguages.length > 0">
+              <UiPopoverTrigger as-child>
+                <UiButton
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  class="h-7 gap-1.5 px-2.5 text-xs"
+                  :class="isColumnFilterActive ? 'border-primary/40 bg-accent text-accent-foreground hover:bg-accent' : 'bg-background'"
+                >
+                  <Columns3 class="size-3.5" />
+                  显示语种 {{ visibleLanguages.length }}/{{ targetLanguages.length }}
+                </UiButton>
+              </UiPopoverTrigger>
+              <UiPopoverContent align="end" class="w-64 p-3">
+                <div class="flex items-center justify-between gap-2 pb-2">
+                  <span class="text-xs font-semibold text-foreground">工作台语种列</span>
+                  <div class="flex items-center gap-2 text-xs">
+                    <button type="button" class="text-primary hover:underline" @click="showAllLanguages">
+                      全部
+                    </button>
+                    <button v-if="sourceLanguageCode" type="button" class="text-muted-foreground hover:text-foreground hover:underline" @click="showSourceOnlyLanguages">
+                      仅原文
+                    </button>
+                  </div>
+                </div>
+                <label class="mb-2 flex cursor-pointer items-center gap-2 rounded-md border border-border/70 bg-muted/40 px-2.5 py-1.5 text-xs text-foreground">
+                  <UiCheckbox :model-value="onlyMissingLangs" @update:model-value="value => onlyMissingLangs = value === true" />
+                  <span>仅显示本页有缺失的语种</span>
+                </label>
+                <p v-if="onlyMissingLangs && missingLangCodesOnPage.size === 0" class="mb-2 text-xs text-muted-foreground">
+                  当前页目标语种已全部译出，仅展示源语言。
+                </p>
+                <div class="max-h-56 space-y-1 overflow-y-auto pr-1">
+                  <label
+                    v-for="lang in orderedLanguages"
+                    :key="lang.code"
+                    class="flex items-center gap-2 rounded-md px-2 py-1.5 text-xs transition-colors hover:bg-muted/60"
+                    :class="lang.code === sourceLanguageCode ? 'cursor-default opacity-90' : 'cursor-pointer'"
+                  >
+                    <UiCheckbox
+                      :model-value="isLanguageVisible(lang.code)"
+                      :disabled="lang.code === sourceLanguageCode"
+                      @update:model-value="value => toggleLanguageVisibility(lang.code, value)"
+                    />
+                    <span class="min-w-0 flex-1 truncate text-foreground">{{ lang.name }}</span>
+                    <span v-if="lang.code === sourceLanguageCode" class="rounded bg-accent px-1.5 py-0.5 text-[11px] font-medium text-accent-foreground">原文</span>
+                    <code v-else class="font-mono text-[11px] text-muted-foreground">{{ lang.code }}</code>
+                  </label>
+                </div>
+              </UiPopoverContent>
+            </UiPopover>
+            <span v-if="!compareView && targetLanguages.length > 0 && !hasActiveFilters" class="inline-flex items-center gap-1 @min-[38rem]:hidden">
+              <ArrowLeftRight aria-hidden="true" class="size-3.5" />
+              横滑查看译文
+            </span>
+          </div>
         </div>
-        <p v-if="selectedCount > 0 && editModeHint" id="table-edit-hint" class="border-t border-border/70 px-4 py-2 text-xs leading-5 text-muted-foreground" role="status">
-          {{ editModeHint }}
-        </p>
       </div>
 
-      <div
-        v-if="canSelectAllFiltered"
-        class="flex flex-wrap items-center justify-center gap-2 border-t border-primary/15 bg-primary/[0.04] px-3 py-2 text-sm text-muted-foreground"
-      >
-        <span>已选择当前页 {{ paginatedTerms.length }} 条。</span>
-        <UiButton variant="link" size="sm" class="h-auto px-1 py-0 !text-foreground font-medium underline decoration-indigo-400/70 underline-offset-4 hover:!text-foreground hover:decoration-indigo-600 dark:!text-foreground dark:hover:!text-foreground" @click="selectAllFilteredTerms">
-          选择符合当前筛选条件的全部 {{ totalTerms }} 条
-        </UiButton>
-      </div>
-      <div
-        v-else-if="selectionMode === 'all_filtered'"
-        class="flex flex-wrap items-center justify-center gap-2 border-t border-primary/15 bg-primary/[0.04] px-3 py-2 text-sm text-muted-foreground"
-      >
-        <span>
-          已选择符合当前筛选条件的全部 {{ selectedCount }} 条
-          <template v-if="excludedTermIds.length > 0">（已排除 {{ excludedTermIds.length }} 条）</template>。
-        </span>
-        <UiButton variant="link" size="sm" class="h-auto px-1 py-0 !text-foreground font-medium underline decoration-indigo-400/70 underline-offset-4 hover:!text-foreground hover:decoration-indigo-600 dark:!text-foreground dark:hover:!text-foreground" @click="clearSelectedTerms">
-          取消跨页全选
-        </UiButton>
-      </div>
-
-      <div class="relative h-[clamp(24rem,60svh,54rem)] border-t border-border">
+      <div class="relative @container border-t border-border" :class="(loadingTerms || termsLoadError || paginatedTerms.length === 0) ? 'min-h-80' : ''">
         <UiTable
           class="relative w-[var(--translation-table-width)] min-w-full table-fixed"
           tabindex="0"
           role="region"
-          aria-label="多语言词条表格，可横向滚动"
+          :aria-label="compareView ? '多语言词条对照' : '多语言词条表格，可横向滚动'"
           :inert="loadingTerms || Boolean(termsLoadError)"
           :aria-busy="loadingTerms"
-          :style="{ '--translation-table-width': `${536 + TERM_IDENTIFIER_COLUMN_WIDTH + targetLanguages.length * 260}px` }"
+          :style="translationTableStyle"
         >
           <colgroup>
             <col style="width: 40px">
             <col style="width: 96px">
             <col :style="{ width: `${TERM_IDENTIFIER_COLUMN_WIDTH}px` }">
-            <col style="width: 112px">
-            <col v-for="lang in targetLanguages" :key="lang.code" style="width: 260px">
+            <template v-if="isSourcePinned && sourceLanguage">
+              <col style="width: var(--language-width)">
+              <col style="width: 112px">
+              <col v-for="lang in nonSourceVisibleLanguages" :key="lang.code" style="width: var(--language-width)">
+            </template>
+            <template v-else>
+              <col style="width: 112px">
+              <col v-for="lang in visibleLanguages" :key="lang.code" style="width: var(--language-width)">
+            </template>
             <col style="width: 144px">
             <col style="width: 144px">
           </colgroup>
@@ -2372,24 +2729,45 @@ function resetProjectState() {
                     aria-label="选择当前页全部词条"
                     @update:model-value="handleSelectAll"
                   />
+                  <span v-if="compareView" class="ml-3">本页全选 · {{ paginatedTerms.length }} 条</span>
                 </div>
               </UiTableHead>
               <UiTableHead class="w-24 text-center xl:sticky xl:left-10 xl:z-30 xl:bg-muted">
                 操作
               </UiTableHead>
-              <UiTableHead class="border-r border-border/70 xl:sticky xl:left-[136px] xl:z-30 xl:bg-muted">
+              <UiTableHead class="border-r border-border/70 xl:sticky xl:left-[136px] xl:z-30 xl:bg-muted" :class="{ 'sticky-col-edge': !isSourcePinned }">
                 词条标识与说明
               </UiTableHead>
-              <UiTableHead class="w-28 text-center">
-                状态
-              </UiTableHead>
-              <UiTableHead v-for="lang in targetLanguages" :key="lang.code" class="min-w-[220px] py-2" :class="{ 'border-x border-border bg-primary/[0.06]': lang.code === sourceLanguageCode }">
-                <div class="flex items-center gap-2">
-                  <span class="font-medium text-foreground/80">{{ lang.name }}</span>
-                  <span class="rounded bg-background px-1.5 py-0.5 font-mono text-xs text-muted-foreground">{{ lang.code }}</span>
-                  <span v-if="lang.code === sourceLanguageCode" class="rounded bg-primary/10 px-1.5 py-0.5 text-xs font-medium text-primary">原文</span>
-                </div>
-              </UiTableHead>
+              <template v-if="isSourcePinned && sourceLanguage">
+                <UiTableHead class="min-w-[220px] border-r border-border bg-[color:color-mix(in_srgb,var(--primary)_8%,var(--muted))] py-2 xl:sticky xl:left-[316px] xl:z-30 sticky-col-edge">
+                  <div class="flex items-center gap-2">
+                    <span class="font-medium text-foreground/90">{{ sourceLanguage.name }}</span>
+                    <span class="rounded bg-background px-1.5 py-0.5 font-mono text-xs text-muted-foreground">{{ sourceLanguage.code }}</span>
+                    <span class="rounded bg-primary/10 px-1.5 py-0.5 text-xs font-medium text-primary">原文 · 已固定</span>
+                  </div>
+                </UiTableHead>
+                <UiTableHead class="w-28 text-center">
+                  状态
+                </UiTableHead>
+                <UiTableHead v-for="lang in nonSourceVisibleLanguages" :key="lang.code" class="min-w-[220px] py-2">
+                  <div class="flex items-center gap-2">
+                    <span class="font-medium text-foreground/80">{{ lang.name }}</span>
+                    <span class="rounded bg-background px-1.5 py-0.5 font-mono text-xs text-muted-foreground">{{ lang.code }}</span>
+                  </div>
+                </UiTableHead>
+              </template>
+              <template v-else>
+                <UiTableHead class="w-28 text-center">
+                  状态
+                </UiTableHead>
+                <UiTableHead v-for="lang in visibleLanguages" :key="lang.code" class="min-w-[220px] py-2" :class="{ 'border-x border-border bg-primary/[0.06]': lang.code === sourceLanguageCode }">
+                  <div class="flex items-center gap-2">
+                    <span class="font-medium text-foreground/80">{{ lang.name }}</span>
+                    <span class="rounded bg-background px-1.5 py-0.5 font-mono text-xs text-muted-foreground">{{ lang.code }}</span>
+                    <span v-if="lang.code === sourceLanguageCode" class="rounded bg-primary/10 px-1.5 py-0.5 text-xs font-medium text-primary">原文</span>
+                  </div>
+                </UiTableHead>
+              </template>
               <UiTableHead class="w-36 text-muted-foreground">
                 创建时间
               </UiTableHead>
@@ -2402,12 +2780,16 @@ function resetProjectState() {
             <UiTableRow
               v-for="term in paginatedTerms"
               :key="term.id"
-              class="group border-b border-border/70 transition-colors hover:bg-muted/35"
+              class="term-row group border-b border-border/70 transition-colors hover:bg-muted/35"
+              :data-selected="isTermSelected(term)"
+              :data-staged="stagedChangeOriginals.has(term.id)"
+              :data-interactive="!isGlobalEditing && !stagedChangeOriginals.has(term.id)"
               :class="{
                 'bg-primary/[0.03] dark:bg-primary/[0.05]': isTermSelected(term),
-                'bg-amber-50/30 dark:bg-amber-950/20 shadow-[inset_2px_0_0_0_#f59e0b]': stagedChangeOriginals.has(term.id),
+                'bg-[color-mix(in_srgb,var(--detail-warning)_8%,var(--card))] shadow-[inset_2px_0_0_0_var(--detail-warning)]': stagedChangeOriginals.has(term.id),
                 'bg-muted dark:bg-muted': recentlyCreatedTermIds.includes(String(term.id)),
               }"
+              @click="openRowDetails($event, term)"
             >
               <!-- 多选列 -->
               <UiTableCell class="w-10 bg-card px-0 text-center align-top transition-colors group-hover:bg-[color:color-mix(in_oklab,var(--muted)_35%,var(--card))] xl:sticky xl:left-0 xl:z-10">
@@ -2423,7 +2805,7 @@ function resetProjectState() {
               <!-- 操作列 -->
               <UiTableCell class="w-24 bg-card px-0 text-center align-top transition-colors group-hover:bg-[color:color-mix(in_oklab,var(--muted)_35%,var(--card))] xl:sticky xl:left-10 xl:z-10">
                 <UiTooltipProvider>
-                  <div class="flex h-8 items-center">
+                  <div class="flex h-8 items-center justify-center">
                     <!-- Staged Actions (Wait for review) -->
                     <template v-if="stagedChangeOriginals.has(term.id)">
                       <UiTooltip>
@@ -2432,7 +2814,7 @@ function resetProjectState() {
                             type="button"
                             variant="ghost"
                             size="icon"
-                            class="size-8 text-green-600 hover:bg-green-50 dark:hover:bg-green-950/30"
+                            class="size-8 text-primary hover:bg-accent"
                             :aria-label="`接受并保存词条 ${term.key}`"
                             @click="persistStagedRow(term)"
                           >
@@ -2450,7 +2832,7 @@ function resetProjectState() {
                             type="button"
                             variant="ghost"
                             size="icon"
-                            class="size-8 text-red-500 hover:bg-red-50 dark:hover:bg-red-950/30"
+                            class="size-8 text-destructive hover:bg-destructive/10"
                             :aria-label="`撤销词条 ${term.key} 的翻译`"
                             @click="discardStagedRow(term)"
                           >
@@ -2566,7 +2948,7 @@ function resetProjectState() {
               </UiTableCell>
 
               <!-- 词条基础信息列 (Optimized Layout) -->
-              <UiTableCell class="border-r border-border/70 bg-card p-3 align-top transition-colors group-hover:bg-[color:color-mix(in_oklab,var(--muted)_35%,var(--card))] xl:sticky xl:left-[136px] xl:z-10" :class="{ 'bg-[color:color-mix(in_oklab,var(--primary)_6%,var(--card))]': (isGlobalEditing && isTermSelected(term) && term.status !== 'published') || stagedChangeOriginals.has(term.id) }">
+              <UiTableCell class="border-r border-border/70 bg-card p-3 align-top transition-colors group-hover:bg-[color:color-mix(in_oklab,var(--muted)_35%,var(--card))] xl:sticky xl:left-[136px] xl:z-10" :class="[{ 'sticky-col-edge': !isSourcePinned }, { 'bg-[color:color-mix(in_oklab,var(--primary)_6%,var(--card))]': (isGlobalEditing && isTermSelected(term) && term.status !== 'published') || stagedChangeOriginals.has(term.id) }]">
                 <div class="flex min-w-0 flex-col">
                   <!-- Row 1: Module & Key & Sidebar Toggle -->
                   <div class="flex h-8 min-w-0 items-center gap-1.5">
@@ -2581,15 +2963,20 @@ function resetProjectState() {
                         <UiInput
                           v-model="term.key"
                           :disabled="!can('term.structure')"
-                          class="h-6 flex-1 text-xs font-bold border-b border-t-0 border-l-0 border-r-0 border-primary/30 focus-visible:ring-0 px-1 py-0 shadow-none rounded-none placeholder:text-red-400 bg-transparent"
+                          class="h-6 flex-1 text-xs font-bold border-b border-t-0 border-l-0 border-r-0 border-primary/30 focus-visible:ring-0 px-1 py-0 shadow-none rounded-none placeholder:text-destructive/70 bg-transparent"
                           placeholder="Key不可为空"
                           @update:model-value="handleKeyUpdate(term)"
                         />
                       </div>
                     </template>
-                    <span v-else class="truncate font-mono text-[13px] font-semibold text-foreground" :title="term.key">
-                      {{ term.key || '未命名 Key' }}
-                    </span>
+                    <div v-else class="flex min-w-0 flex-1 items-center gap-1">
+                      <span class="truncate font-mono text-[13px] font-semibold text-foreground" :title="term.key">
+                        {{ term.key || '未命名 Key' }}
+                      </span>
+                      <button v-if="term.key" type="button" class="copy-term-key" :aria-label="`复制 Key ${term.key}`" title="复制 Key" @click.stop="copyTermKey(term.key)">
+                        <Copy class="size-3.5" />
+                      </button>
+                    </div>
                   </div>
 
                   <!-- Row 2: Subtle Description -->
@@ -2598,7 +2985,7 @@ function resetProjectState() {
                       <UiInput
                         v-model="term.description"
                         :disabled="!can('term.description')"
-                        class="h-5 text-xs w-full px-1 border-gray-100 dark:border-zinc-800 bg-background/50 focus:bg-background"
+                        class="h-5 text-xs w-full px-1 border-input/60 bg-background"
                         placeholder="添加描述..."
                       />
                     </template>
@@ -2614,19 +3001,54 @@ function resetProjectState() {
                 </div>
               </UiTableCell>
 
+              <!-- 固定的源语言对照列 -->
+              <UiTableCell
+                v-if="isSourcePinned && sourceLanguage"
+                :data-language="sourceLanguage.code" :data-label="sourceLanguage.name" data-source="true"
+                class="sticky-col-edge border-r border-border bg-[color:color-mix(in_srgb,var(--primary)_4%,var(--card))] p-2 align-top whitespace-normal [overflow-wrap:anywhere] transition-colors group-hover:bg-[color:color-mix(in_srgb,var(--primary)_7%,var(--muted))] xl:sticky xl:left-[316px] xl:z-10"
+              >
+                <div class="min-h-[44px] relative">
+                  <template v-if="(isGlobalEditing && isTermSelected(term) && term.status !== 'published') || stagedChangeOriginals.has(term.id)">
+                    <UiTextarea
+                      v-model="term.translations[sourceLanguage.code]"
+                      :disabled="!can('term.translate')"
+                      class="w-full min-h-[44px] p-1.5 text-sm shadow-none bg-background border-primary/20 focus-visible:ring-1 focus-visible:ring-primary/20 resize-none transition-all leading-relaxed"
+                      :class="hasTranslationPlaceholderMismatch(term, sourceLanguage.code) ? 'border-destructive focus-visible:ring-destructive/30' : ''"
+                      :placeholder="`输入 ${sourceLanguage.name}...`"
+                      @update:model-value="handleTranslationUpdate(term)"
+                    />
+                  </template>
+                  <template v-else>
+                    <div
+                      class="line-clamp-4 min-h-11 w-full rounded border border-transparent p-1.5 text-sm leading-relaxed break-words whitespace-pre-wrap"
+                      :class="[
+                        !term.translations[sourceLanguage.code] ? 'empty-translation-cell' : 'font-medium text-foreground',
+                        hasTranslationPlaceholderMismatch(term, sourceLanguage.code) ? 'border-destructive/40 bg-destructive/5 text-destructive dark:text-destructive' : '',
+                      ]"
+                    >
+                      {{ term.translations[sourceLanguage.code] || '尚未填写' }}
+                    </div>
+                  </template>
+                  <p v-if="hasTranslationPlaceholderMismatch(term, sourceLanguage.code)" class="mt-1 text-xs leading-tight text-destructive">
+                    <span v-if="getTranslationPlaceholderDiff(term, sourceLanguage.code).missing.length">
+                      缺少 {{ getTranslationPlaceholderDiff(term, sourceLanguage.code).missing.join(', ') }}
+                    </span>
+                    <span v-if="getTranslationPlaceholderDiff(term, sourceLanguage.code).extra.length">
+                      {{ getTranslationPlaceholderDiff(term, sourceLanguage.code).missing.length ? '，' : '' }}多出 {{ getTranslationPlaceholderDiff(term, sourceLanguage.code).extra.join(', ') }}
+                    </span>
+                  </p>
+                </div>
+              </UiTableCell>
+
               <!-- 状态列 -->
-              <UiTableCell class="align-top p-3 text-center w-28" :class="{ 'bg-primary/[0.02]': (isGlobalEditing && isTermSelected(term) && term.status !== 'published') || stagedChangeOriginals.has(term.id) }">
+              <UiTableCell class="term-state align-top p-3 text-center w-28" :class="{ 'bg-primary/[0.02]': (isGlobalEditing && isTermSelected(term) && term.status !== 'published') || stagedChangeOriginals.has(term.id) }">
                 <div class="flex h-8 items-center justify-center">
                   <div
+                    :data-tone="getStatusTone(term.status) || undefined"
                     class="inline-flex items-center gap-1.5 rounded-full border px-2 py-0.5 text-xs font-medium transition-colors"
-                    :class="[
-                      term.status === 'draft' ? 'bg-muted text-foreground border-border'
-                      : term.status === 'pending' ? 'bg-amber-50 text-amber-700 border-amber-200 dark:bg-amber-950/40 dark:text-amber-300 dark:border-amber-800'
-                        : term.status === 'review' ? 'bg-muted text-foreground border-border'
-                          : 'bg-muted text-foreground border-border',
-                    ]"
+                    :class="getStatusTone(term.status) ? 'detail-badge' : 'border-border bg-muted/70 text-muted-foreground'"
                   >
-                    <span class="size-1.5 rounded-full" :class="getStatusColor(term.status)" />
+                    <span class="status-dot size-1.5 rounded-full" />
                     {{ statusOptions.find(o => o.value === term.status)?.label }}
                   </div>
                 </div>
@@ -2634,10 +3056,11 @@ function resetProjectState() {
 
               <!-- 多语言翻译列 -->
               <UiTableCell
-                v-for="lang in targetLanguages"
+                v-for="lang in (isSourcePinned ? nonSourceVisibleLanguages : visibleLanguages)"
                 :key="lang.code"
+                :data-language="lang.code" :data-label="lang.name" :data-source="lang.code === sourceLanguageCode"
                 class="p-2 align-top whitespace-normal [overflow-wrap:anywhere]"
-                :class="{ 'border-x border-border bg-primary/[0.025]': lang.code === sourceLanguageCode }"
+                :class="{ 'border-x border-border bg-primary/[0.025]': !isSourcePinned && lang.code === sourceLanguageCode }"
               >
                 <div class="min-h-[44px] relative">
                   <template v-if="(isGlobalEditing && isTermSelected(term) && term.status !== 'published') || stagedChangeOriginals.has(term.id)">
@@ -2654,7 +3077,7 @@ function resetProjectState() {
                     <div
                       class="line-clamp-4 min-h-11 w-full rounded border border-transparent p-1.5 text-sm leading-relaxed break-words whitespace-pre-wrap"
                       :class="[
-                        !term.translations[lang.code] ? 'text-muted-foreground' : lang.code === sourceLanguageCode ? 'font-medium text-foreground' : 'text-foreground/85',
+                        !term.translations[lang.code] ? 'empty-translation-cell' : lang.code === sourceLanguageCode ? 'font-medium text-foreground' : 'text-foreground/85',
                         hasTranslationPlaceholderMismatch(term, lang.code) ? 'border-destructive/40 bg-destructive/5 text-destructive dark:text-destructive' : '',
                       ]"
                     >
@@ -2674,10 +3097,10 @@ function resetProjectState() {
 
               <!-- 创建时间 & 更新时间 -->
               <UiTableCell class="align-top p-3 w-36 text-xs text-muted-foreground whitespace-nowrap">
-                {{ term.created_at ? new Date(term.created_at).toLocaleString('zh-CN', { year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' }) : '—' }}
+                <span v-if="compareView">创建于 </span>{{ term.created_at ? new Date(term.created_at).toLocaleString('zh-CN', { year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' }) : '—' }}
               </UiTableCell>
               <UiTableCell class="align-top p-3 w-36 text-xs text-muted-foreground whitespace-nowrap">
-                {{ term.updated_at ? new Date(term.updated_at).toLocaleString('zh-CN', { year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' }) : '—' }}
+                <span v-if="compareView">更新于 </span>{{ term.updated_at ? new Date(term.updated_at).toLocaleString('zh-CN', { year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' }) : '—' }}
               </UiTableCell>
             </UiTableRow>
           </UiTableBody>
@@ -2729,14 +3152,8 @@ function resetProjectState() {
       </div>
 
       <div class="flex flex-wrap items-center justify-between gap-2 border-t border-border/70 px-3 py-2">
-        <div class="text-xs text-muted-foreground">
-          共 {{ totalTerms }} 条
-          <template v-if="totalTerms > 0">
-            ，当前 {{ pageStart }}-{{ pageEnd }} 条
-          </template>
-          <template v-if="selectedCount > 0">
-            ，已选 {{ selectedCount }} 条
-          </template>
+        <div class="text-xs tabular-nums text-muted-foreground">
+          {{ paginationSummaryText }}
         </div>
 
         <div class="flex flex-wrap items-center gap-2">
@@ -2962,12 +3379,13 @@ function resetProjectState() {
     </UiDialog>
 
     <TermEditorSheet
-      v-model:term="activeDrawerTerm" :open="isDrawerOpen" :languages="targetLanguages"
+      v-model:term="activeDrawerTerm" :open="isDrawerOpen" :languages="targetLanguages" :source-language-code="sourceLanguageCode"
+      :focus-language="drawerLanguage" :has-prev="canNavigatePrevDrawer" :has-next="canNavigateNextDrawer" :position-label="drawerPositionLabel"
       :published="isDrawerTermPublished" :dirty="isDrawerDirty" :can-review="canApproveReviewInDrawer" :can-publish="canPublishInDrawer"
-      :confirming="showDiscardDialog" :error="drawerError" :saving="savingDrawer" :reviewing="approvingReview" :publishing="publishingTerm" :translating="translatingDrawer"
+      :confirming="showDiscardDialog || showDrawerSaveConfirmModal || showDrawerPublishConfirmModal" :error="drawerError" :saving="savingDrawer" :reviewing="approvingReview" :publishing="publishingTerm" :translating="translatingDrawer"
       :can="can" :placeholder-diff="getTranslationPlaceholderDiff"
-      @close="closeDrawer" @key-update="handleKeyUpdate" @translation-update="handleTranslationUpdate"
-      @translate="translateDrawerTerm" @review="approveDrawerReview" @save="triggerDrawerSave" @publish="triggerDrawerPublish"
+      @close="closeDrawer" @prev="navigateDrawer(-1)" @next="navigateDrawer(1)" @key-update="handleKeyUpdate" @translation-update="handleTranslationUpdate"
+      @translate="translateDrawerTerm" @review="approveDrawerReview" @save="triggerDrawerSave" @reset-draft="resetDrawerDraft" @publish="triggerDrawerPublish"
     />
     <UiAlertDialog :open="showDiscardDialog" @update:open="open => { if (!open) resolveDiscard(false) }">
       <UiAlertDialogContent class="z-[100]">
@@ -3194,70 +3612,13 @@ function resetProjectState() {
     </UiAlertDialog>
 
     <TermExportDialog v-model:open="showExportModal" v-model:selected="selectedExportLangs" :project-id="projectId" :scope="exportScope" :scope-label="exportScopeLabel" :variant="exportVariant" :languages="targetLanguages" :busy="isExportingJson" :copying-language="copyingLanguageCode" @export="confirmExport" @copy="copyLangJson" />
-    <!-- 全局提示词设置模态框 -->
-    <UiDialog :open="showSettingsModal" @update:open="val => showSettingsModal = val">
-      <UiDialogContent class="sm:max-w-2xl">
-        <UiDialogHeader>
-          <UiDialogTitle class="flex items-center gap-2">
-            <Wand2 class="w-5 h-5 text-primary" />
-            AI 翻译提示词配置
-          </UiDialogTitle>
-          <UiDialogDescription>
-            您可以自定义 AI 翻译时的指令逻辑。使用变量占位符来动态注入内容。
-          </UiDialogDescription>
+    <UiDialog :open="showSettingsModal" @update:open="value => { if (!isSavingPrompt) showSettingsModal = value }">
+      <UiDialogContent class="max-h-[90dvh] overflow-y-auto sm:max-w-2xl">
+        <UiDialogHeader class="sr-only">
+          <UiDialogTitle>项目提示词</UiDialogTitle>
+          <UiDialogDescription>配置当前项目的翻译指令</UiDialogDescription>
         </UiDialogHeader>
-
-        <div class="space-y-4 py-4">
-          <div class="space-y-2">
-            <UiLabel class="text-sm font-bold flex justify-between items-center">
-              全局默认提示词 (Default Prompt)
-              <UiButton variant="ghost" size="sm" class="h-6 text-xs text-muted-foreground hover:text-primary" @click="globalPrompt = DEFAULT_TRANSLATION_PROMPT">
-                恢复默认
-              </UiButton>
-            </UiLabel>
-            <UiTextarea
-              v-model="globalPrompt"
-              class="min-h-[220px] font-mono text-sm leading-relaxed p-4"
-              placeholder="输入翻译指令..."
-            />
-          </div>
-
-          <div class="grid grid-cols-2 gap-4">
-            <div class="p-3 bg-gray-50 dark:bg-zinc-900 rounded-lg border border-gray-100 dark:border-zinc-800">
-              <p class="text-xs font-bold text-gray-500 mb-2 uppercase">
-                可用变量
-              </p>
-              <div class="space-y-1.5">
-                <div class="flex justify-between items-center group">
-                  <code class="text-xs text-primary bg-primary/5 px-1 rounded">{description}</code>
-                  <span class="text-xs text-muted-foreground">词条的上下文描述</span>
-                </div>
-                <div class="flex justify-between items-center group">
-                  <code class="text-xs text-primary bg-primary/5 px-1 rounded">{translations}</code>
-                  <span class="text-xs text-muted-foreground">当前已有的翻译参考</span>
-                </div>
-              </div>
-            </div>
-            <div class="p-3 bg-amber-50/50 dark:bg-amber-950/20 rounded-lg border border-amber-100/50 dark:border-amber-900/30">
-              <p class="text-xs font-bold text-amber-600 mb-2 uppercase flex items-center gap-1">
-                <Search class="w-3 h-3" /> 注意事项
-              </p>
-              <p class="text-xs text-amber-700/80 leading-relaxed">
-                系统会自动在提示词末尾添加 JSON 格式化指令。您无需重复定义 JSON 结构，只需关注翻译的质量、风格和术语要求。
-              </p>
-            </div>
-          </div>
-        </div>
-
-        <UiDialogFooter>
-          <UiButton variant="outline" @click="showSettingsModal = false">
-            取消
-          </UiButton>
-          <UiButton v-permission="'project.prompt'" :disabled="isSavingPrompt" @click="saveGlobalPrompt">
-            <Loader2 v-if="isSavingPrompt" class="mr-2 h-4 w-4 animate-spin" />
-            保存全局配置
-          </UiButton>
-        </UiDialogFooter>
+        <TranslationPromptEditor v-if="showSettingsModal && projectId" :key="projectId" :project-id="Number(projectId)" :project-name="currentProject?.name || '当前项目'" @busy="isSavingPrompt = $event" @close="showSettingsModal = false" @saved="projectPrompt = $event; showSettingsModal = false" />
       </UiDialogContent>
     </UiDialog>
 
@@ -3279,12 +3640,12 @@ function resetProjectState() {
           <UiTextarea
             v-model="tempPrompt"
             :disabled="!can('project.prompt')"
-            class="min-h-[180px] font-mono text-sm leading-relaxed p-3 bg-gray-50/50 dark:bg-zinc-900/50 disabled:opacity-80"
+            class="min-h-[180px] font-mono text-sm leading-relaxed p-3 bg-muted/30 disabled:opacity-80"
             placeholder="输入或修改提示词..."
           />
           <p class="text-xs text-muted-foreground">
-            此次修改仅对本次翻译有效，不会修改全局设置。<template v-if="can('project.prompt')">
-              如需永久修改，请到工具栏的
+            仅本次翻译使用，项目和全局设置保持不变。<template v-if="can('project.prompt')">
+              如需长期使用，请修改
               <button class="text-primary hover:underline" @click="cancelTranslateDialog(); showSettingsModal = true">
                 提示词设置
               </button>中编辑。

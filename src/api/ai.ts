@@ -16,3 +16,11 @@ export function deleteAISettings<T = unknown>(options: MutationOptions = {}) {
 export function translateWithAI<T = unknown>(options: MutationOptions = {}) {
   return api.post<T>({ ...options, url: `/ai/translate` })
 }
+
+export function getDefaultPrompt() {
+  return api.get<{ prompt: string, ready: boolean }>({ url: '/ai/prompt' })
+}
+
+export function saveDefaultPrompt(prompt: string) {
+  return api.post<{ prompt: string, ready: boolean }>({ url: '/ai/prompt', data: { prompt } })
+}

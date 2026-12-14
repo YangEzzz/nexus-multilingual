@@ -47,6 +47,7 @@ declare module 'vue' {
     RouterLink: typeof import('vue-router')['RouterLink']
     RouterView: typeof import('vue-router')['RouterView']
     ToggleTheme: typeof import('./../components/toggle-theme.vue')['default']
+    TranslationPromptEditor: typeof import('./../components/TranslationPromptEditor.vue')['default']
     UiAlert: typeof import('./../components/ui/alert/Alert.vue')['default']
     UiAlertDescription: typeof import('./../components/ui/alert/AlertDescription.vue')['default']
     UiAlertDialog: typeof import('./../components/ui/alert-dialog/AlertDialog.vue')['default']

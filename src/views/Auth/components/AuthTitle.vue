@@ -1,6 +1,6 @@
 <template>
   <div class="flex flex-col items-center gap-3 text-center">
-    <img src="/icon.svg" class="size-12" alt="Nexus Multilingual">
+    <img src="/icon.svg?v=swap" class="size-12" alt="Nexus Multilingual">
     <div>
       <h1 class="text-2xl font-bold tracking-tight">
         Nexus 多语言工作台

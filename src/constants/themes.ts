@@ -1,9 +1,10 @@
 import { MoveHorizontal, UnfoldHorizontal } from 'lucide-vue-next'
 
-export const THEMES = ['teal', 'zinc', 'red', 'rose', 'orange', 'green', 'blue', 'yellow', 'violet'] as const
+export const THEMES = ['indigo', 'teal', 'zinc', 'red', 'rose', 'orange', 'green', 'blue', 'yellow', 'violet'] as const
 export type Theme = typeof THEMES[number]
 
 export const THEME_PRIMARY_COLORS: { theme: Theme, primaryColor: string }[] = [
+  { theme: 'indigo', primaryColor: '#5963ce' },
   { theme: 'teal', primaryColor: '#007f7c' },
   { theme: 'zinc', primaryColor: 'oklch(44.2% 0.017 285.786)' },
   { theme: 'red', primaryColor: 'oklch(57.7% 0.245 27.325)' },
@@ -24,4 +25,4 @@ export const CONTENT_LAYOUTS = [
   { label: '居中', value: 'centered', icon: MoveHorizontal },
 ] as const
 
-export const THEME_LABELS: Record<Theme, string> = { teal: '青绿', zinc: '石墨', red: '红色', rose: '玫瑰', orange: '橙色', green: '绿色', blue: '蓝色', yellow: '黄色', violet: '紫色' }
+export const THEME_LABELS: Record<Theme, string> = { indigo: '靛蓝', teal: '青绿', zinc: '石墨', red: '红色', rose: '玫瑰', orange: '橙色', green: '绿色', blue: '蓝色', yellow: '黄色', violet: '紫色' }

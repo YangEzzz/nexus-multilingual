@@ -69,9 +69,9 @@ const isActive = (menu: NavItem): boolean => {
       <template v-for="menu in group.items" :key="menu.title">
         <SidebarMenuItem v-if="!menu.items">
           <SidebarMenuButton as-child :is-active="isActive(menu)" :tooltip="menu.title">
-            <router-link :to="menu.url" :aria-current="isActive(menu) ? 'page' : undefined" @click="isMobile && setOpenMobile(false)">
+            <router-link :to="menu.url" :aria-label="menu.title" :aria-current="isActive(menu) ? 'page' : undefined" @click="isMobile && setOpenMobile(false)">
               <component :is="menu.icon" />
-              <span>{{ menu.title }}</span>
+              <span class="group-data-[collapsible=icon]:hidden">{{ menu.title }}</span>
             </router-link>
           </SidebarMenuButton>
         </SidebarMenuItem>

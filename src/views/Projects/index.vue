@@ -1,12 +1,14 @@
 <script setup lang="ts">
 import type { Project as I18nProject, ProjectLanguage } from '@/types/domain'
-import { ArrowRight, CalendarDays, Folder, Languages, Loader2, Pencil, Plus, RefreshCcw, Search, Trash2, X } from 'lucide-vue-next'
+import { ArrowRight, CalendarDays, Copy, Folder, Languages, Loader2, Pencil, Plus, RefreshCcw, Search, Trash2, Wand2, X } from 'lucide-vue-next'
 import { computed, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { toast } from 'vue-sonner'
 import { createProject, deleteProject, listProjects, updateProject, updateProjectLanguages } from '@/api/projects'
+import TranslationPromptEditor from '@/components/TranslationPromptEditor.vue'
 import { usePermission } from '@/composables/use-permission'
 import { fetchAvailableLanguages } from '@/lib/available-languages'
+import { copyText } from '@/lib/clipboard'
 import { errorMessage } from '@/lib/errors'
 
 import { saveProjectConfiguration } from '@/lib/project-save'
@@ -15,6 +17,13 @@ defineOptions({ name: 'Projects' })
 
 const router = useRouter()
 const { can } = usePermission()
+const promptProject = ref<I18nProject | null>(null)
+const promptBusy = ref(false)
+function promptSaved(prompt: string) {
+  if (promptProject.value)
+    promptProject.value.ai_prompt = prompt
+  promptProject.value = null
+}
 const projects = ref<I18nProject[]>([])
 const loading = ref(true)
 const loadError = ref('')
@@ -40,20 +49,69 @@ const showDeleteDialog = ref(false)
 const deletingProject = ref<I18nProject | null>(null)
 const deleting = ref(false)
 
-const filteredProjects = computed(() => {
-  const query = searchQuery.value.trim().toLowerCase()
-  if (!query)
-    return projects.value
-
-  return projects.value.filter(project => [project.name, project.code, project.description].some(value => value?.toLowerCase().includes(query)))
+const languageFilter = ref('')
+const sortBy = ref('updated')
+const languageSearch = ref('')
+const expandedProjects = ref<number[]>([])
+const projectLanguages = computed(() => {
+  const languages = new Map<string, string>()
+  for (const project of projects.value) {
+    for (const lang of project.languages || [])
+      languages.set(lang.code, lang.name)
+  }
+  return [...languages].sort((a, b) => a[1].localeCompare(b[1], 'zh-CN'))
 })
 
-const configuredLanguageCount = computed(() => {
-  return new Set(projects.value.flatMap(project => project.languages?.map(language => language.code) || [])).size
+const filteredLanguages = computed(() => {
+  const query = languageSearch.value.trim().toLowerCase()
+  return availableLanguages.value.filter(lang => [lang.name, lang.code].some(text => text.toLowerCase().includes(query)))
+})
+
+function selectMatchingLanguages(select: boolean) {
+  const codes = new Set(filteredLanguages.value.map(lang => lang.code))
+  selectedLangCodes.value = select
+    ? [...new Set([...selectedLangCodes.value, ...codes])]
+    : selectedLangCodes.value.filter(code => !codes.has(code))
+}
+
+function resetFilters() {
+  languageFilter.value = ''
+  clearProjectSearch()
+}
+
+function toggleProjectLanguages(id: number) {
+  expandedProjects.value = expandedProjects.value.includes(id)
+    ? expandedProjects.value.filter(value => value !== id)
+    : [...expandedProjects.value, id]
+}
+
+async function copyCode(code: string) {
+  try {
+    await copyText(code)
+    toast.success('已复制项目标识符', { description: code })
+  }
+  catch {
+    toast.error('复制失败，请手动选择标识符复制。')
+  }
+}
+
+const filteredProjects = computed(() => {
+  const query = searchQuery.value.trim().toLowerCase()
+  const list = projects.value.filter(project =>
+    (!languageFilter.value || project.languages?.some(lang => lang.code === languageFilter.value))
+    && (!query || [project.name, project.code, project.description].some(value => value?.toLowerCase().includes(query))),
+  )
+  return list.sort((a, b) => {
+    if (sortBy.value === 'name')
+      return a.name.localeCompare(b.name, 'zh-CN', { numeric: true })
+    if (sortBy.value === 'languages')
+      return (b.languages?.length || 0) - (a.languages?.length || 0)
+    return (Date.parse(b.updated_at) || 0) - (Date.parse(a.updated_at) || 0)
+  })
 })
 
 function formatUpdatedAt(value: string) {
-  if (!value)
+  if (!value || Number.isNaN(Date.parse(value)))
     return '暂无更新'
 
   return new Intl.DateTimeFormat('zh-CN', {
@@ -69,6 +127,8 @@ async function loadProjects() {
   try {
     const res = await listProjects<I18nProject[]>()
     projects.value = res.data ?? []
+    if (!projectLanguages.value.some(([code]) => code === languageFilter.value))
+      languageFilter.value = ''
   }
   catch (e: unknown) {
     loadError.value = errorMessage(e) || '暂时无法获取项目列表'
@@ -108,6 +168,7 @@ function openCreate() {
   formError.value = ''
   formData.value = { id: 0, name: '', code: '', description: '' }
   selectedLangCodes.value = availableLanguages.value.map(lang => lang.code)
+  languageSearch.value = ''
   showDialog.value = true
 }
 
@@ -118,6 +179,7 @@ function openEdit(project: I18nProject) {
   formError.value = ''
   formData.value = { id: project.id, name: project.name, code: project.code, description: project.description }
   selectedLangCodes.value = (project.languages || []).map(l => l.code)
+  languageSearch.value = ''
   showDialog.value = true
 }
 
@@ -139,7 +201,7 @@ async function submitForm() {
     formError.value = '请填写项目名称和标识符。'
     return
   }
-  if (selectedLangCodes.value.length === 0) {
+  if (!availableLanguages.value.some(lang => selectedLangCodes.value.includes(lang.code))) {
     formError.value = '请至少选择一种项目语言。'
     return
   }
@@ -197,66 +259,59 @@ onMounted(() => Promise.all([loadProjects(), loadAvailableLanguages()]))
 </script>
 
 <template>
-  <div class="workspace-page min-h-0 space-y-6">
-    <header class="page-heading">
+  <div class="workspace-page project-page @container min-h-0">
+    <header class="flex flex-wrap items-center justify-between gap-4">
       <div>
-        <p class="section-kicker mb-2">
-          翻译项目
-        </p>
-        <h1>项目管理</h1>
-        <p class="mt-2 text-sm text-muted-foreground">
-          选择一个项目，继续录入、翻译和发布词条。
+        <h1 class="text-2xl font-semibold tracking-tight">
+          项目管理
+        </h1>
+        <p class="mt-2 flex items-center gap-2 text-sm text-muted-foreground" aria-label="项目概览">
+          <Folder class="size-4" />{{ loading || loadError ? '—' : projects.length }} 个翻译项目
+          <span class="mx-1 h-3 border-l" />
+          <Languages class="size-4" />已配置 {{ loading || loadError ? '—' : projectLanguages.length }} 种语言
         </p>
       </div>
-      <UiButton v-permission="'project.create'" @click="openCreate">
+      <UiButton v-permission="'project.create'" class="rounded-lg" @click="openCreate">
         <Plus class="size-4" />新建项目
       </UiButton>
     </header>
-    <div class="metric-strip" aria-label="项目概览">
-      <div data-tone="info">
-        <p class="text-xs text-muted-foreground">
-          翻译项目
-        </p><p class="metric-value mt-2">
-          {{ loading || loadError ? '—' : projects.length }}
-        </p>
-      </div>
-      <div data-tone="violet">
-        <p class="text-xs text-muted-foreground">
-          已配置语言
-        </p><p class="metric-value mt-2">
-          {{ loading || loadError ? '—' : configuredLanguageCount }}
-        </p>
-      </div>
-      <div data-tone="success">
-        <p class="text-xs text-muted-foreground">
-          当前筛选结果
-        </p><p class="metric-value mt-2">
-          {{ loading || loadError ? '—' : filteredProjects.length }}
-        </p>
-      </div>
-    </div>
 
-    <section v-if="!loading && projects.length > 0" class="flex flex-col gap-3 rounded-xl border border-border/70 bg-card p-3 shadow-xs sm:flex-row sm:items-center sm:justify-between sm:p-4" aria-label="项目筛选">
-      <div class="relative min-w-0 flex-1 sm:max-w-md">
-        <label for="project-search" class="sr-only">搜索项目</label>
+    <section v-if="!loading && projects.length" class="project-filters" aria-label="项目筛选">
+      <div class="relative min-w-0">
         <Search class="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
-        <UiInput
-          id="project-search"
-          v-model="searchQuery"
-          placeholder="搜索项目名称、标识符或描述"
-          class="h-10 rounded-md bg-background pl-9 pr-9"
-        />
-        <button v-if="searchQuery" type="button" class="absolute right-2 top-1/2 flex size-7 -translate-y-1/2 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground" aria-label="清除项目搜索" @click="clearProjectSearch">
-          <X class="size-3.5" />
+        <UiInput id="project-search" v-model="searchQuery" aria-label="搜索项目" placeholder="搜索项目名称、标识符或描述" class="h-9 border-0 bg-muted pl-9 pr-9 shadow-none" @keydown.esc="clearProjectSearch" />
+        <button v-if="searchQuery" type="button" class="absolute right-2 top-1/2 -translate-y-1/2 rounded-md p-1 hover:bg-background" aria-label="清除项目搜索" @click="clearProjectSearch">
+          <X class="size-4" />
         </button>
       </div>
-      <div class="flex items-center gap-2 text-xs text-muted-foreground">
-        <span class="size-1.5 rounded-full bg-primary/60" />
+      <select v-model="languageFilter" aria-label="按项目语言筛选">
+        <option value="">
+          全部语言
+        </option>
+        <option v-for="[code, name] in projectLanguages" :key="code" :value="code">
+          {{ name }} · {{ code }}
+        </option>
+      </select>
+      <select v-model="sortBy" aria-label="项目排序">
+        <option value="updated">
+          最近更新
+        </option>
+        <option value="name">
+          名称升序
+        </option>
+        <option value="languages">
+          语言数量降序
+        </option>
+      </select>
+      <div class="flex items-center gap-3 text-xs text-muted-foreground" role="status">
+        <button v-if="languageFilter || searchQuery" class="text-primary hover:underline" @click="resetFilters">
+          重置筛选
+        </button>
         显示 {{ filteredProjects.length }} / {{ projects.length }} 个项目
       </div>
     </section>
 
-    <div v-if="loading" class="grid gap-3" role="status" aria-live="polite" aria-label="正在加载项目">
+    <div v-if="loading" class="project-grid" role="status" aria-live="polite" aria-label="正在加载项目">
       <div v-for="index in 8" :key="index" class="overflow-hidden rounded-xl border border-border/70 bg-card p-5 shadow-xs">
         <div class="flex items-start gap-3">
           <UiSkeleton class="size-10 rounded-xl" />
@@ -319,66 +374,76 @@ onMounted(() => Promise.all([loadProjects(), loadAvailableLanguages()]))
           没有匹配的项目
         </h2>
         <p class="mt-1 text-sm text-muted-foreground">
-          换一个名称、标识符或描述关键词试试。
+          试试其他关键词或语言。
         </p>
       </div>
-      <UiButton variant="ghost" size="sm" @click="clearProjectSearch">
-        清除搜索
+      <UiButton variant="ghost" size="sm" @click="resetFilters">
+        重置筛选
       </UiButton>
     </div>
 
-    <div v-else class="grid gap-3">
-      <article
-        v-for="project in filteredProjects"
-        :key="project.id"
-        class="group flex flex-col overflow-hidden rounded-xl border border-border bg-card transition-colors hover:border-primary/30 lg:flex-row lg:items-stretch"
-      >
-        <div class="grid min-w-0 flex-1 gap-4 p-5 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
-          <div class="flex items-start gap-3">
-            <div data-tone="info" class="detail-icon flex size-10 shrink-0 items-center justify-center rounded-xl">
-              <Folder class="size-4" />
-            </div>
-            <div class="min-w-0 flex-1">
-              <h2 class="truncate text-base font-semibold text-foreground" :title="project.name">
+    <div v-else class="project-grid">
+      <article v-for="project in filteredProjects" :key="project.id" class="project-card">
+        <div class="flex items-start gap-3">
+          <div class="project-mark" :data-color="project.id % 4" aria-hidden="true">
+            {{ Array.from(project.name.trim())[0]?.toUpperCase() }}
+          </div>
+          <div class="min-w-0 flex-1">
+            <h2 class="truncate text-base font-semibold">
+              <button class="block max-w-full truncate hover:text-primary" :title="project.name" @click="enterWorkbench(project)">
                 {{ project.name }}
-              </h2>
-              <code class="mt-1 block truncate font-mono text-xs text-muted-foreground" :title="project.code">{{ project.code }}</code>
+              </button>
+            </h2>
+            <div class="flex items-center gap-1 text-xs text-muted-foreground">
+              <code class="truncate select-all" :title="project.code">{{ project.code }}</code>
+              <button class="shrink-0 rounded p-1 hover:bg-muted hover:text-primary" :aria-label="`复制标识符 ${project.code}`" title="复制项目标识符" @click="copyCode(project.code)">
+                <Copy class="size-3.5" />
+              </button>
             </div>
           </div>
-
-          <p class="line-clamp-2 text-sm leading-6 text-muted-foreground">
-            {{ project.description || '暂无项目描述' }}
-          </p>
-
-          <div class="flex flex-wrap items-center gap-3 text-xs sm:col-span-2 text-muted-foreground">
-            <span class="inline-flex items-center gap-1 rounded-full bg-muted/70 px-2 py-1">
-              <Languages class="size-3" />
-              {{ project.languages?.length || 0 }} 种语言
-            </span>
-            <span class="inline-flex items-center gap-1">
-              <CalendarDays class="size-3" />
-              {{ formatUpdatedAt(project.updated_at) }}
-            </span>
+          <div class="flex gap-1">
+            <UiButton v-permission="'project.edit'" size="icon" variant="ghost" class="size-8 text-muted-foreground" :aria-label="`编辑${project.name}`" title="编辑项目和语言" @click="openEdit(project)">
+              <Pencil class="size-4" />
+            </UiButton>
+            <UiButton v-permission="'project.delete'" size="icon" variant="ghost" class="size-8 text-muted-foreground hover:bg-destructive/10 hover:text-destructive" :aria-label="`删除${project.name}`" title="删除项目" @click="confirmDelete(project)">
+              <Trash2 class="size-4" />
+            </UiButton>
           </div>
         </div>
-
-        <div class="flex shrink-0 items-center gap-2 border-t border-border bg-muted/20 px-4 py-3 lg:w-56 lg:border-l lg:border-t-0">
-          <UiButton variant="ghost" class="min-w-0 flex-1 rounded-md text-primary hover:text-primary" size="sm" @click="enterWorkbench(project)">
-            进入工作台
-            <ArrowRight class="size-3.5" />
-          </UiButton>
-          <UiButton v-permission="'project.edit'" size="icon" variant="ghost" class="size-8" :aria-label="`编辑${project.name}`" :title="`编辑${project.name}`" @click="openEdit(project)">
-            <Pencil class="size-3.5" />
-          </UiButton>
-          <UiButton v-permission="'project.delete'" size="icon" variant="ghost" class="size-8 text-destructive hover:text-destructive" :aria-label="`删除${project.name}`" :title="`删除${project.name}`" @click="confirmDelete(project)">
-            <Trash2 class="size-3.5" />
-          </UiButton>
+        <p class="line-clamp-2 min-h-11 text-sm leading-[22px] text-muted-foreground [overflow-wrap:anywhere]" :title="project.description">
+          {{ project.description || '暂无项目描述' }}
+        </p>
+        <div class="mt-auto flex flex-wrap items-center gap-1.5 text-xs">
+          <span class="mr-1 text-muted-foreground">{{ project.languages?.length || 0 }} 种语言</span>
+          <span v-for="lang in project.languages?.slice(0, expandedProjects.includes(project.id) ? undefined : 4)" :key="lang.code" class="rounded-md bg-muted px-2 py-1" :title="lang.code">{{ lang.name }}</span>
+          <button v-if="project.languages && project.languages.length > 4" class="rounded-md bg-accent px-2 py-1 text-accent-foreground" :aria-expanded="expandedProjects.includes(project.id)" @click="toggleProjectLanguages(project.id)">
+            {{ expandedProjects.includes(project.id) ? '收起' : `+${project.languages.length - 4}` }}
+          </button>
         </div>
+        <footer class="flex flex-wrap items-center justify-between gap-2 border-t pt-3">
+          <span class="inline-flex items-center gap-1.5 text-xs text-muted-foreground"><CalendarDays class="size-3.5" />{{ formatUpdatedAt(project.updated_at) }}</span>
+          <UiButton v-permission="'project.prompt'" variant="ghost" size="sm" class="ml-auto gap-1.5" :title="project.ai_prompt ? '已自定义项目提示词' : '跟随全局默认'" @click="promptProject = project">
+            <Wand2 class="size-4" />项目提示词
+          </UiButton>
+          <UiButton variant="ghost" class="group -mr-2 text-primary hover:text-primary" size="sm" @click="enterWorkbench(project)">
+            进入工作台 <ArrowRight class="size-4 transition-transform group-hover:translate-x-0.5" />
+          </UiButton>
+        </footer>
       </article>
     </div>
 
+    <UiDialog :open="Boolean(promptProject)" @update:open="value => { if (!value && !promptBusy) promptProject = null }">
+      <UiDialogContent class="max-h-[90dvh] overflow-y-auto sm:max-w-2xl">
+        <UiDialogHeader class="sr-only">
+          <UiDialogTitle>项目提示词</UiDialogTitle>
+          <UiDialogDescription>配置此项目的翻译指令</UiDialogDescription>
+        </UiDialogHeader>
+        <TranslationPromptEditor v-if="promptProject" :project-id="promptProject.id" :project-name="promptProject.name" @busy="promptBusy = $event" @close="promptProject = null" @saved="promptSaved" />
+      </UiDialogContent>
+    </UiDialog>
+
     <UiDialog v-model:open="showDialog">
-      <UiDialogContent class="sm:max-w-lg">
+      <UiDialogContent class="max-h-[94dvh] overflow-y-auto sm:max-w-xl">
         <form v-permission="isEditing ? 'project.edit' : 'project.create'" novalidate @submit.prevent="submitForm">
           <UiDialogHeader>
             <UiDialogTitle>{{ isEditing ? '编辑项目' : '新建翻译项目' }}</UiDialogTitle>
@@ -386,7 +451,7 @@ onMounted(() => Promise.all([loadProjects(), loadAvailableLanguages()]))
               {{ isEditing ? '更新项目资料和语言范围。' : '先确定项目边界，再开始录入和翻译词条。' }}
             </UiDialogDescription>
           </UiDialogHeader>
-          <div class="max-h-[65vh] space-y-5 overflow-y-auto py-5 pr-1">
+          <div class="max-h-[min(62dvh,36rem)] space-y-4 overflow-y-auto py-4 pr-1">
             <div class="grid gap-2">
               <UiLabel for="project-name">
                 项目名称 <span class="text-destructive">*</span>
@@ -417,18 +482,19 @@ onMounted(() => Promise.all([loadProjects(), loadAvailableLanguages()]))
               <UiTextarea id="project-description" v-model="formData.description" maxlength="1000" placeholder="描述项目用途、上下文或命名规范..." rows="3" class="resize-none" />
             </div>
             <div class="grid gap-2">
-              <div class="flex items-center justify-between gap-3">
+              <div class="flex flex-wrap items-center justify-between gap-2">
                 <UiLabel>项目语言 <span class="text-destructive">*</span> <span class="ml-1 text-xs font-normal text-muted-foreground">已选 {{ selectedLangCodes.length }} 种</span></UiLabel>
                 <div class="flex shrink-0 items-center gap-2 text-xs">
-                  <button type="button" class="font-medium text-primary underline-offset-4 hover:underline" @click="selectedLangCodes = availableLanguages.map(lang => lang.code)">
-                    全选
+                  <button type="button" class="font-medium text-primary underline-offset-4 hover:underline" :disabled="!filteredLanguages.length" @click="selectMatchingLanguages(true)">
+                    {{ languageSearch.trim() ? '全选匹配' : '全选' }}
                   </button>
                   <span class="text-muted-foreground/40">|</span>
-                  <button type="button" class="text-muted-foreground underline-offset-4 hover:text-foreground hover:underline" @click="selectedLangCodes = []">
-                    清空
+                  <button type="button" class="text-muted-foreground underline-offset-4 hover:text-foreground hover:underline" :disabled="!filteredLanguages.length" @click="selectMatchingLanguages(false)">
+                    {{ languageSearch.trim() ? '清空匹配' : '清空' }}
                   </button>
                 </div>
               </div>
+              <UiInput v-if="availableLanguages.length > 0" v-model="languageSearch" type="search" aria-label="搜索项目语言" placeholder="搜索语言名称或代码" @keydown.enter.prevent />
               <div v-if="languagesLoading" class="flex min-h-28 items-center justify-center rounded-xl border border-border/70 bg-muted/20" role="status" aria-live="polite">
                 <Loader2 class="mr-2 size-5 animate-spin text-primary" />
                 <span class="text-sm text-muted-foreground">正在加载可选语言</span>
@@ -442,9 +508,12 @@ onMounted(() => Promise.all([loadProjects(), loadAvailableLanguages()]))
               <div v-else-if="availableLanguages.length === 0" class="rounded-xl border border-dashed p-4 text-sm text-muted-foreground">
                 还没有可选语言，请先到“可选语言”页面添加。
               </div>
-              <div v-else class="grid grid-cols-2 gap-2 rounded-xl border border-border/70 bg-muted/20 p-3 sm:grid-cols-3" role="group" aria-label="选择项目语言">
+              <p v-else-if="!filteredLanguages.length" class="text-sm text-muted-foreground">
+                未找到匹配的语言
+              </p>
+              <div v-else class="grid max-h-52 grid-cols-2 gap-2 overflow-y-auto rounded-xl border border-border/70 bg-muted/20 p-2 sm:grid-cols-3" role="group" aria-label="选择项目语言">
                 <button
-                  v-for="lang in availableLanguages"
+                  v-for="lang in filteredLanguages"
                   :key="lang.code"
                   type="button"
                   class="flex min-w-0 items-center gap-2 rounded-lg border border-transparent px-2.5 py-2 text-left text-sm transition-colors hover:bg-background hover:shadow-xs focus-visible:border-ring focus-visible:ring-ring/50 focus-visible:ring-[3px]"
@@ -506,3 +575,104 @@ onMounted(() => Promise.all([loadProjects(), loadAvailableLanguages()]))
     </UiAlertDialog>
   </div>
 </template>
+
+<style scoped>
+.project-page {
+  --input: color-mix(in srgb, var(--muted-foreground) 30%, var(--card));
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-content: start;
+  gap: 20px;
+}
+.project-filters {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 10px;
+  align-items: center;
+  border: 1px solid var(--border);
+  background: var(--card);
+  border-radius: 14px;
+  padding: 12px;
+}
+.project-filters > div {
+  grid-column: 1 / -1;
+}
+.project-filters select {
+  min-width: 0;
+  height: 36px;
+  padding-inline: 10px;
+  border-radius: 7px;
+  font-size: 13px;
+  cursor: pointer;
+  background: var(--muted);
+  color: var(--foreground);
+}
+.project-grid {
+  display: grid;
+  gap: 16px;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 370px), 1fr));
+}
+.project-card {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  gap: 18px;
+  padding: 20px 20px 12px;
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  box-shadow: 0 2px 4px #23295604;
+  transition:
+    box-shadow 160ms,
+    border-color 160ms;
+}
+.project-card:hover,
+.project-card:focus-within {
+  border-color: color-mix(in srgb, var(--primary) 35%, var(--border));
+  box-shadow: 0 6px 20px #2329560c;
+}
+.project-mark {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 46px;
+  height: 46px;
+  border-radius: 14px;
+  background: var(--accent);
+  color: var(--accent-foreground);
+  font: 650 21px/1 var(--font-sans);
+}
+.project-mark[data-color='2'] {
+  background: #e0eeff;
+  color: #3566a9;
+}
+.project-mark[data-color='3'] {
+  background: #f4e9ff;
+  color: #8254ab;
+}
+.project-mark[data-color='0'] {
+  background: #ffebdd;
+  color: #a45424;
+}
+@container (min-width: 49rem) {
+  .project-filters {
+    grid-template-columns: minmax(210px, 1fr) 155px 140px auto;
+  }
+  .project-filters > div {
+    grid-column: auto;
+  }
+  .project-filters > div:last-child {
+    padding-inline: 12px;
+  }
+}
+@container (max-width: 26rem) {
+  .project-card {
+    padding: 14px 12px 8px;
+  }
+  .project-mark {
+    width: 36px;
+    height: 36px;
+    border-radius: 10px;
+  }
+}
+</style>

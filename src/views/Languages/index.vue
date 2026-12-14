@@ -1,12 +1,13 @@
 <script setup lang="ts">
 import type { AvailableLanguage } from '@/lib/available-languages'
-import { Languages, Loader2, Pencil, Plus, RefreshCcw, Trash2 } from 'lucide-vue-next'
+import { Copy, Languages, Loader2, Pencil, Plus, RefreshCcw, Search, Trash2 } from 'lucide-vue-next'
 import { computed, onMounted, ref } from 'vue'
 import { toast } from 'vue-sonner'
 import { createLanguage, deleteLanguage as requestDeleteLanguage, updateLanguage } from '@/api/languages'
 
 import { usePermission } from '@/composables/use-permission'
 import { fetchAvailableLanguages } from '@/lib/available-languages'
+import { copyText } from '@/lib/clipboard'
 import { errorMessage } from '@/lib/errors'
 
 defineOptions({ name: 'AvailableLanguages' })
@@ -15,6 +16,37 @@ const { can } = usePermission()
 const canManage = computed(() => can('language.manage'))
 
 const languages = ref<AvailableLanguage[]>([])
+const query = ref('')
+const usage = ref('all')
+const order = ref('default')
+const used = computed(() => languages.value.filter(lang => lang.usage_count > 0).length)
+const groups = computed(() => [
+  { id: 'all', title: '全部语言', count: languages.value.length },
+  { id: 'used', title: '已使用', count: used.value },
+  { id: 'unused', title: '未使用', count: languages.value.length - used.value },
+])
+const visibleLanguages = computed(() => {
+  const term = query.value.trim().toLowerCase()
+  const result = languages.value.filter(lang =>
+    (usage.value === 'all' || (lang.usage_count > 0) === (usage.value === 'used'))
+    && [lang.name, lang.code].some(value => value.toLowerCase().includes(term)),
+  )
+  if (order.value === 'usage')
+    return result.sort((a, b) => b.usage_count - a.usage_count)
+  if (order.value === 'code')
+    return result.sort((a, b) => a.code.localeCompare(b.code))
+  return result
+})
+
+async function copyCode(code: string) {
+  try {
+    await copyText(code)
+    toast.success(`已复制 ${code}`)
+  }
+  catch {
+    toast.error('请手动复制语言代码')
+  }
+}
 const loading = ref(false)
 const loadError = ref('')
 const showFormDialog = ref(false)
@@ -139,11 +171,11 @@ onMounted(() => {
   <div class="workspace-page min-h-0 space-y-6">
     <header class="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
       <div>
-        <h1 class="text-xl font-semibold tracking-tight text-foreground">
+        <h1 class="text-2xl font-semibold tracking-tight text-foreground">
           可选语言
         </h1>
         <p class="mt-1 text-sm text-muted-foreground">
-          维护创建项目时可以选择的语言名称与代码
+          管理项目可选的语言。已使用的语言可修改名称，不能修改代码或删除。
         </p>
       </div>
 
@@ -162,44 +194,34 @@ onMounted(() => {
       </UiTooltip>
     </header>
 
-    <div class="metric-strip" aria-label="语言库概览">
-      <div>
-        <p class="text-xs text-muted-foreground">
-          可选语言
-        </p><p class="metric-value mt-2">
-          {{ loading || loadError ? '—' : languages.length }}
-        </p>
-      </div>
-      <div>
-        <p class="text-xs text-muted-foreground">
-          已被项目使用
-        </p><p class="metric-value mt-2">
-          {{ loading || loadError ? '—' : languages.filter(language => language.usage_count > 0).length }}
-        </p>
-      </div>
-      <div>
-        <p class="text-xs text-muted-foreground">
-          尚未使用
-        </p><p class="metric-value mt-2">
-          {{ loading || loadError ? '—' : languages.filter(language => !language.usage_count).length }}
-        </p>
-      </div>
-    </div>
-    <section class="overflow-hidden rounded-xl border border-border bg-card shadow-xs" aria-labelledby="language-list-title">
-      <div class="flex items-center justify-between border-b border-border/70 px-5 py-4">
-        <div>
-          <h2 id="language-list-title" class="font-medium text-foreground">
-            语言库
-          </h2>
-          <p class="mt-0.5 text-xs text-muted-foreground">
-            共 {{ languages.length }} 种；已被项目使用的语言不能删除或修改代码。
-          </p>
+    <section class="language-panel workspace-panel overflow-hidden" aria-label="语言库">
+      <div class="flex flex-wrap items-center justify-between gap-3 border-b p-4">
+        <div class="flex flex-wrap gap-1" role="group" aria-label="使用情况筛选">
+          <button v-for="group in groups" :key="group.id" :aria-pressed="group.id === usage" class="rounded-lg px-3 py-2 text-sm transition-colors" :class="group.id === usage ? 'bg-accent font-medium text-accent-foreground' : 'text-muted-foreground hover:bg-muted'" @click="usage = group.id">
+            {{ group.title }} <span class="ml-1 text-xs tabular-nums">{{ loading || loadError ? '—' : group.count }}</span>
+          </button>
         </div>
-        <UiButton variant="ghost" size="icon" aria-label="刷新可选语言" :disabled="loading" @click="loadLanguages">
-          <RefreshCcw class="size-4" :class="loading && 'animate-spin'" />
-        </UiButton>
+        <div class="flex min-w-0 flex-wrap items-center gap-2">
+          <div class="relative min-w-0 flex-1">
+            <Search class="absolute left-3 top-2.5 size-4 text-muted-foreground" />
+            <UiInput v-model="query" type="search" aria-label="搜索语言" placeholder="搜索名称或代码" class="h-9 min-w-36 border-0 bg-muted pl-9 shadow-none" />
+          </div>
+          <select v-model="order" class="h-9 rounded-lg bg-muted px-2 text-sm" aria-label="语言排序">
+            <option value="default">
+              默认顺序
+            </option>
+            <option value="usage">
+              使用最多
+            </option>
+            <option value="code">
+              代码升序
+            </option>
+          </select>
+          <UiButton variant="ghost" size="icon" aria-label="刷新可选语言" :disabled="loading" @click="loadLanguages">
+            <RefreshCcw class="size-4" :class="loading && 'animate-spin'" />
+          </UiButton>
+        </div>
       </div>
-
       <div v-if="loading" class="flex min-h-64 items-center justify-center text-muted-foreground" role="status" aria-live="polite">
         <Loader2 class="mr-2 size-5 animate-spin" />
         正在加载可选语言
@@ -231,6 +253,12 @@ onMounted(() => {
         </UiButton>
       </div>
 
+      <div v-else-if="!visibleLanguages.length" class="grid min-h-52 place-content-center gap-3 text-center text-sm" role="status">
+        没有匹配的语言
+        <UiButton variant="outline" size="sm" @click="query = ''; usage = 'all'">
+          重置筛选
+        </UiButton>
+      </div>
       <div v-else class="overflow-x-auto">
         <UiTable>
           <UiTableHeader>
@@ -253,7 +281,7 @@ onMounted(() => {
             </UiTableRow>
           </UiTableHeader>
           <UiTableBody>
-            <UiTableRow v-for="language in languages" :key="language.id">
+            <UiTableRow v-for="language in visibleLanguages" :key="language.id">
               <UiTableCell class="tabular-nums text-muted-foreground">
                 {{ language.sort_order }}
               </UiTableCell>
@@ -262,9 +290,13 @@ onMounted(() => {
                   <span data-tone="info" class="detail-icon flex size-8 items-center justify-center rounded-lg font-mono text-xs uppercase">{{ language.code.slice(0, 2) }}</span>{{ language.name }}
                 </div>
               </UiTableCell>
-              <UiTableCell><code class="rounded bg-muted px-2 py-1 text-xs">{{ language.code }}</code></UiTableCell>
               <UiTableCell>
-                <span v-if="language.usage_count > 0" class="text-sm text-foreground">{{ language.usage_count }} 个项目</span>
+                <button class="inline-flex items-center gap-2 rounded-md bg-muted px-2 py-1 text-xs hover:text-primary" :aria-label="`复制语言代码 ${language.code}`" @click="copyCode(language.code)">
+                  <code>{{ language.code }}</code><Copy class="size-3" />
+                </button>
+              </UiTableCell>
+              <UiTableCell>
+                <span v-if="language.usage_count > 0" class="rounded-full bg-accent px-2.5 py-1 text-xs font-medium text-accent-foreground">{{ language.usage_count }} 个项目</span>
                 <span v-else class="text-sm text-muted-foreground">未使用</span>
               </UiTableCell>
               <UiTableCell>
@@ -295,7 +327,7 @@ onMounted(() => {
                           v-permission="'language.manage'"
                           variant="ghost"
                           size="icon"
-                          class="text-destructive hover:text-destructive"
+                          class="text-muted-foreground hover:text-destructive"
                           :aria-label="`删除${language.name}`"
                           :disabled="!canManage || language.usage_count > 0"
                           @click="requestDelete(language)"
@@ -316,6 +348,9 @@ onMounted(() => {
             </UiTableRow>
           </UiTableBody>
         </UiTable>
+        <p class="border-t px-5 py-3 text-xs text-muted-foreground" role="status">
+          显示 {{ visibleLanguages.length }} / {{ languages.length }} 种语言
+        </p>
       </div>
     </section>
 
@@ -399,3 +434,46 @@ onMounted(() => {
     </UiAlertDialog>
   </div>
 </template>
+
+<style scoped>
+.language-panel {
+  container-type: inline-size;
+  border-radius: 14px;
+}
+.language-panel :deep(td) {
+  padding-block: 12px;
+}
+.language-panel :deep(td:first-child),
+.language-panel :deep(th:first-child) {
+  padding-left: 20px;
+}
+.language-panel :deep(td:last-child),
+.language-panel :deep(th:last-child) {
+  padding-right: 20px;
+}
+@container (max-width: 42rem) {
+  .language-panel :deep(thead) {
+    display: none;
+  }
+  .language-panel :deep(tr) {
+    display: grid;
+    grid-template-columns: auto 1fr auto;
+    align-items: center;
+    padding: 10px;
+  }
+  .language-panel :deep(tr td) {
+    padding: 4px;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  .language-panel :deep(td:nth-child(2)) {
+    grid-area: 1 / 1 / 2 / 3;
+  }
+  .language-panel :deep(td:nth-child(5)) {
+    grid-area: 1 / 3;
+  }
+  .language-panel :deep(td:first-child)::before {
+    content: '顺序 ';
+  }
+}
+</style>

@@ -42,6 +42,7 @@ const { isMobile, open } = useSidebar()
         <DropdownMenuTrigger as-child>
           <SidebarMenuButton
             size="lg"
+            :aria-label="`账号菜单 · ${user.nickname || user.name || '用户'}`"
             class="data-[state=open]:bg-sidebar-accent data-[state=open]:text-sidebar-accent-foreground"
           >
             <Avatar class="size-8 rounded-lg">
@@ -50,11 +51,11 @@ const { isMobile, open } = useSidebar()
                 {{ (user.nickname || user.name || 'U').charAt(0).toUpperCase() }}
               </AvatarFallback>
             </Avatar>
-            <div class="grid flex-1 text-sm leading-tight text-left">
+            <div class="grid flex-1 text-sm leading-tight text-left group-data-[collapsible=icon]:hidden">
               <span class="font-semibold truncate">{{ user.nickname || user.name }}</span>
               <span class="text-xs truncate text-muted-foreground">{{ roleLabels[user.role || ''] || '成员' }}</span>
             </div>
-            <ChevronsUpDown class="ml-auto size-4 opacity-50 transition-opacity group-hover:opacity-100" />
+            <ChevronsUpDown class="ml-auto size-4 opacity-50 transition-opacity group-hover:opacity-100 group-data-[collapsible=icon]:hidden" />
           </SidebarMenuButton>
         </DropdownMenuTrigger>
         <DropdownMenuContent

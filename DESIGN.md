@@ -1,13 +1,13 @@
 ---
-version: alpha
+version: 2026-12
 name: "Nexus Multilingual"
 description: "A focused localization operations desk for translating, reviewing, and publishing software terminology."
 colors:
   background: "#ffffff"
-  foreground: "#262d33"
-  primary: "#007f7c"
-  muted: "#f2f5f7"
-  border: "#e5eaf0"
+  foreground: "#242439"
+  primary: "#5963ce"
+  muted: "#f3f5fc"
+  border: "#e2e6f1"
   danger: "#c43d58"
 typography:
   interface:
@@ -58,117 +58,182 @@ components:
     rounded: "{rounded.lg}"
 ---
 
-# Nexus Multilingual Design System
+# Nexus Multilingual 设计系统
 
-## Overview
+## Overview（概述与品牌识别）
 
-### Creative North Star
+### 视觉北极星
 
-The product adopts the user’s light enterprise-dashboard reference: pale gray workspaces, white panels, teal navigation and actions, and restrained blue/violet accents. The source-to-target language rail remains the recognizable translation-workspace signature. Overview pages may use independent metric cards and light charts; editing stays compact and task focused.
+Nexus 多语言工作台当前采用 **Indigo 靛蓝紫轻量工作台** 体系：以冷调浅冰蓝工作区（`#f5f7fd`）为底，承托纯白卡片面板（`#ffffff`）与浅冰蓝白渐变侧边栏（`linear-gradient(165deg, #f4f6ff, #ffffff 64%, #f4f6ff)`），辅以靛蓝主操作（`#5963ce`）和克制的语义强调色。顶部的“源语言 → 目标语种”语轨与双视图词条工作台共同构成产品的核心识别特征。
 
-### Product context and register
+### 品牌标志（Brand Identity）
 
-- **Audience and primary job:** Product, development, translation, and review roles manage software terms from draft through publication.
-- **Target market(s) and evidence:** The repository defines a multilingual product but does not establish a market-specific contract.
-- **Locale(s) and language policy:** The current owned UI is Simplified Chinese; term content supports the language list configured by each project.
-- **Usage scene:** Desktop-first, repeated operational use with wide, dense translation tables and frequent filtering and bulk actions.
-- **Register:** Product/admin.
-- **Memorable signature:** The source-language-to-target-language rail identifies the workbench as a localization tool, not a generic CRUD table.
-- **Restraint:** Table cells, forms, destructive actions, and status feedback remain familiar and task-oriented.
-- **Anti-references:** Avoid marketing-style hero metrics, floating action clutter, decorative gradients, oversized KPI cards, and spreadsheet chrome that obscures the publishing workflow.
-- **Token ownership/runtime mapping:** Existing runtime CSS is canonical. `src/style.css` provides semantic Tailwind tokens, `src/assets/themes.css` supplies user-selectable theme mappings, and `src/assets/scrollbar.css` owns the global scrollbar baseline. This file mirrors those accepted values and documents their use.
+- **标志资产**：[public/icon.svg](file:///d:/project/nexus-multilingual/public/icon.svg)（静态引用统一携带 `?v=swap` 缓存参数）。
+- **设计语义**：采用 **互译双箭 N** 构型——靛蓝圆角渐变底板（`#6470DF` → `#454DB8`）内嵌白色微妙描边，由纯白译出折箭与冰蓝紫回译折箭（`#C2E7FF` → `#C7C2FF`）相互咬合构成品牌首字母 `N`，在 16px Favicon 到 48px 登录页尺寸下均保持清晰辨识度。
+- **使用位置**：
+  - 浏览器标签页 Favicon（[index.html](file:///d:/project/nexus-multilingual/index.html)）
+  - 侧边栏品牌头 `.nexus-brand`（`38×38px`，搭配 `Nexus` / `多语言工作台`；[app-sidebar/index.vue](file:///d:/project/nexus-multilingual/src/components/app-sidebar/index.vue)）
+  - 登录页品牌展示（`40×40px` / `48×48px`；[SignIn.vue](file:///d:/project/nexus-multilingual/src/views/Auth/SignIn.vue)、[AuthTitle.vue](file:///d:/project/nexus-multilingual/src/views/Auth/components/AuthTitle.vue)）
 
-## Colors
+### 产品语境与边界
 
-Use semantic runtime roles rather than raw feature colors. The default teal palette uses primary #007f7c with white text, foreground #262d33, card/background #ffffff, muted #f2f5f7, muted foreground #697582, border #e5eaf0, input boundary #8995a1 and destructive #c43d58. The workspace surface derives from background 25% + muted 75%. Sidebar selection uses a pale teal surface with deep teal text and a narrow active marker. Charts use teal, blue, violet, pink and amber; ordinary text never inherits bright chart colors.
+- **目标角色与核心任务**：产品、开发、翻译与校对角色协同管理软件词条，覆盖从草稿录入、AI 辅助翻译、校对审核到版本发布的完整生命周期。
+- **界面语言**： owned UI 统一采用简洁简体中文；词条内容支持各项目配置的多语言列表。
+- **使用场景**：桌面端优先、高频操作型后台，支持宽表对比、卡片对照阅读、筛选统计与跨页批量处理。
+- **反模式**：避免营销式大字 KPI、无休止装饰动画、未区分空集与无结果的占位提示，以及用纯英文或单一颜色替代状态说明。
+- **运行时单一真相源**：以运行时样式与状态文件为准——[src/style.css](file:///d:/project/nexus-multilingual/src/style.css) 定义结构配方与内容语义色，[src/assets/themes.css](file:///d:/project/nexus-multilingual/src/assets/themes.css) 定义多主题覆盖映射，[src/store/theme.ts](file:///d:/project/nexus-multilingual/src/store/theme.ts) 与 `useSystemTheme` 管理默认主题、圆角与暗色同步。`design-spec.md` 仅作为 2026-10 早期青绿参考图历史归档保留。
 
-The default theme is teal; existing persisted theme/radius preferences remain respected. src/style.css owns the base teal palette and its dark adapter. src/assets/themes.css owns alternate theme remapping, including an explicit neutral zinc adapter. assets/index.css is a compatibility entry without duplicated tokens; accordion animation is compiled with style.css. Theme files do not own radius. useSystemTheme is the sole DOM theme/radius synchronizer. Dark mode keeps panel hierarchy with #152126 background, #1c2b31 cards and #55d5ca primary; text remains semantic.
+---
 
-## Typography
+## Colors（色彩系统）
 
-The interface uses the system sans stack for predictable Chinese and multilingual rendering. Keys, locale codes, counts, and other machine-readable identifiers use the data monospace stack. Hierarchy comes from size, weight, and spacing; italics are not used for missing data or important localized content.
+优先使用语义化 CSS 变量，而非在组件中硬编码功能色值。
 
-## Layout
+### 默认 Indigo 主题（`.theme-indigo` / `.theme-indigo.dark`）
 
-The shell uses a white sidebar with teal selection, no global utility header, and a pale gray workspace with white panels. Desktop navigation can collapse into an icon rail; users can resize the expanded sidebar from 220px to 360px (264px default), with keyboard controls and persistent local preference. Narrow screens use the shared off-canvas navigation drawer, opened by a single compact button without a top menu bar. Each route owns its content padding; workbench pages use a bounded content area with one vertical owner. The workbench header and filter panel stay compact, while the table owns its horizontal and vertical overflow. At narrow widths controls reflow, while the comparison table retains explicit horizontal scrolling. Panel rhythm follows a 4px scale: 16px module gaps, 16–20px panel padding and 24px desktop page padding; narrow pages use 12px side padding. Overview uses six compact metric cards at wide widths, three below 1280px and two below 640px. Inside an existing panel, metric-strip--inline uses dividers instead of nested cards.
+`src/store/theme.ts` 默认使用 `indigo`（若检测到旧版未手动选择的 `teal` 持久化值会自动迁移为 `indigo`），主色映射定义在 [src/assets/themes.css](file:///d:/project/nexus-multilingual/src/assets/themes.css)：
 
-## Elevation & Depth
+| 语义角色 | 浅色模式（`.theme-indigo`） | 暗色模式（`.theme-indigo.dark`） | 用途说明 |
+| --- | --- | --- | --- |
+| `--workspace-surface` | `#f5f7fd` | `#141421` | 页面内容区底色 |
+| `--background` / `--card` | `#ffffff` | `#1e1f30` | 主面板、卡片、弹层基础表面 |
+| `--popover` | `#ffffff` | `#26273e` | 悬浮菜单、工具箱、批量操作气泡 |
+| `--foreground` | `#242439` | `#f0f0fb` | 主标题、正文、核心数值 |
+| `--muted` | `#f3f5fc` | `#2a2b40` | 柔和筛选底、表格行床参考色 |
+| `--muted-foreground` | `#68697b` | `#b3b4ca` | 辅助说明、表头、次要标签 |
+| `--secondary` | `#efeff6` | `#32334a` | 次级填充按钮、中性底块 |
+| `--primary` | `#5963ce`（白字 `#fff`） | `#b4b1ff`（深字 `#201f43`） | 主操作按钮、当前状态强调 |
+| `--ring` | `#6c69d8` | `#55d5ca`（基线） | 键盘焦点环 |
+| `--accent` / `--accent-foreground` | `#e9ecfc` / `#404cab` | `#373661` / `#d6d4ff` | 胶囊徽章、激活态弱底 |
+| `--border` / `--input` | `#e2e6f1` / `#bdbdcb` | `#36384f` / `#60627e` | 卡片边界、分隔线、输入框描边 |
+| `--destructive` | `#c43d58` | `#ff8da3` | 删除等危险操作 |
+| `--detail-success` | `#7771d9` | `#b4afff` | Indigo 主题下的完成/发布强调色 |
 
-Static hierarchy uses tonal surfaces and borders first. A restrained small shadow may separate top-level workbench panels from the muted page background. Sticky headers use opaque or lightly blurred semantic surfaces so scrolling content never shows through. Heavy floating shadows are reserved for true overlays.
+### 品牌侧边栏专属色板（`[data-sidebar='sidebar']:has(.nexus-brand)`）
 
-## Shapes
+侧边栏在 [src/style.css](file:///d:/project/nexus-multilingual/src/style.css) 中独立覆盖品牌色板，保证浅色模式下呈现轻盈冷白渐变、暗色模式下与深靛工作区形成明确分层：
 
-Controls use the default 6px base radius and panels use 8px (base plus 2px), a slightly softer adaptation of the reference. Small radius is max(0px, base minus 2px); medium and large equal base. User radius preferences remain functional; status indicators may use pills. Dense table cells stay rectangular so rows remain easy to compare.
+- **浅色侧边栏**：背景 `linear-gradient(165deg, var(--sidebar), var(--card) 64%, var(--sidebar))`（`--sidebar: #f4f6ff`），`--sidebar-primary: #5963ce`、`--sidebar-accent: #e9ecfc` / `#404cab`、`--foreground: #2b3452`、`--sidebar-foreground: #444d68`、`--muted-foreground: #626e8b`、`--sidebar-border: #dfe4f4`。
+- **暗色侧边栏**：背景 `#22263b`、`--sidebar-primary: #afb9ff`、`--sidebar-accent: #373e60` / `#e0e5ff`、`--foreground: #f5f6ff`、`--sidebar-foreground: #e2e6fc`、`--muted-foreground: #b4bfdc`、`--sidebar-border: #404763`。
+- **激活菜单项**：使用 `color-mix(in srgb, var(--sidebar-primary) 14%, var(--sidebar))` 柔光底配 `--sidebar-accent-foreground` 文字，无左侧硬色条。
 
-## Components
+### 内容语义强调色与意图操作
 
-### Foundational visual states
+- **基础强调色（`src/style.css`）**：`--detail-info`（`#3b82f6` / 暗 `#8cbaff`）、`--detail-success`（基线 `#13b8ad` / `#6ed3ad`，Indigo 覆盖为 `#7771d9` / `#b4afff`）、`--detail-warning`（`#f59e0b` / 暗 `#e9bd72`）、`--detail-violet`（`#8b5cf6` / 暗 `#c1a8f2`）。
+- **混合规则**：`.detail-icon` 采用 `16%` 语义色混入 `--card`；`.detail-badge` 采用 `12%` 语义色底 + `22%` 边框混色；文字本身保持高对比 `--foreground` 语义色，不直接使用高饱和图表色。
+- **操作意图按钮**：`.action-tone-success`（如「采纳 AI 建议」「批量发布」）与 `.action-tone-danger`（如「舍弃 AI 建议」）分别采用 `8%–10%` 语义色淡底与 `40%–45%` 语义边框。
+- **多主题扩展**：[src/constants/themes.ts](file:///d:/project/nexus-multilingual/src/constants/themes.ts) 注册了 `indigo`（默认）、`teal`、`zinc`、`red`、`rose`、`orange`、`green`、`blue`、`yellow`、`violet` 共 10 套主题，`src/style.css` 的 `:root / .dark` 保留 Teal 基线作为底层回退。
 
-All interactive controls expose hover, focus-visible, active, disabled, and busy states through shared components. Selection combines a subtle primary tint with checkbox state. Loading preserves panel geometry. Empty datasets and no-results states use different copy and recovery actions.
+---
 
-### Buttons and actions
+## Typography（字体与排版）
 
-Use one solid primary action per decision area. Secondary utilities use outline or ghost emphasis. Destructive actions remain visually separated and use the shared destructive intent. Busy buttons retain their dimensions and pair a spinner with stable action wording.
+- **界面字体栈**：`'Segoe UI', 'PingFang SC', 'Microsoft YaHei', system-ui, sans-serif`，保障中英文混排清晰一致。
+- **数据字体栈**：`ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace`，用于词条 Key、语言代码、计数及版本/时间数据；数字统一启用 `tabular-nums`。
+- **层级字号**：
+  - 工作台主标题（`h1`）：`24px`（`text-2xl font-semibold tracking-tight`）
+  - 常规页面标题（`.page-heading h1`）：`20px`（`1.25rem` / `font-weight: 600`）
+  - 概览大指标（`.metric-value`）：`28px`（`1.75rem`，移动端 `1.5rem`）
+  - 工作台统计卡数字（`.term-stats`）：`23px`（`font-weight: 600`，窄容器 `18px`）
+  - 辅助标题（`.section-kicker`）、表头（`[data-slot='table-head']`）与标签：`12px`（`0.75rem`）
+- 禁止用斜体表示缺失译文或关键状态。
 
-### Navigation and data display
+---
 
-Desktop navigation uses explicit labels when expanded and canonical icon tooltips when collapsed. Appearance and collapse controls have one owner in the sidebar footer. The workbench header carries project context and the source-to-target language rail. Filters and bulk actions share one stable-height panel. Table headers remain visible while scrolling; identifier columns may freeze at desktop widths only. Keys and locale codes use monospace typography.
+## Layout（布局与页面架构）
 
-### Forms and overlays
+### 全局导航壳层（Sidebar Shell）
 
-Workbench project selection uses a single-line 36px control below the page title, beside the source-to-target language context. Header actions align in one row on desktop and wrap on narrow screens. Editing guidance belongs to the filter/selection status panel, never below an individual header button; disabled actions keep the same geometry as enabled actions.
+- 左侧导航支持展开与图标收起模式，桌面端支持拖拽调节宽度（`220px–360px`，默认 `264px`）与本地持久化；无全局顶部通栏。
+- 窄屏（`< md`）通过左上角固定 `SidebarTrigger` 按钮呼出抽屉导航，内容区顶部留出 `pt-12` 避让空间。
+- 品牌区 `.nexus-brand` 展示 Logo 与 `Nexus` / `多语言工作台`；导航项高度 `44px`、圆角 `9px`，图标尺寸 `18px`（`stroke-width: 1.7`）；图标收起态居中显示 `40×40px` 按钮。
+- 底部 `.sidebar-account` 精简为单个账号菜单卡（高度 `56px`、圆角 `10px`、`--sidebar-accent` 底色，下拉展示角色与 Helios 所属部门）与展开/收起触发按钮；不再常驻单独的流程提示卡或主题工具条。
+- `#app` 容器拥有页面纵向滚动与稳定滚动条占位，弹层通过 `AppUiProvider` 挂载至 `body`。
 
-The #app viewport owns page scrolling and stable scrollbar space; html/body do not scroll. Body-portaled overlays keep their normal background interaction lock through AppUiProvider without extra padding or margin. The page scrollbar stays visible when dialogs, selects, or menus open; overlay scrolling remains independent. Router history restores #app positions, and print uses natural document flow.
+### 词条工作台（`.term-workspace`）
 
-Search inputs have accessible labels and immediate clear controls. Authored selects use the shared Reka UI-based primitive. Dialogs and drawers reuse project-owned primitives, keep actions reachable, and display validation or server failures in context.
+1. **通栏项目条（`.project-bar`）**：负边距贴合工作区顶部，纯白底加底边框，左侧展示项目切换器与 `源语言 → N 个目标语种` 语轨，右侧聚合「项目提示词」、Excel 导入导出及两栏分组工具箱 `.term-toolbox`（每组宽 `16rem`，窄屏 `< 800px` 自动转为纵向分组）。
+2. **标题与视图切换行**：左侧放置「词条工作台」标题与分段式视图切换器 `.view-switch`（**对照** / **表格**），右侧放置「表格编辑」（或「放弃 / 保存全部」）与主操作「新建词条」。
+3. **四格状态统计筛选卡（`.term-stats`）**：
+   - 桌面端 4 列（`@min-[46rem]:grid-cols-4`，窄屏 2 列），分别对应 **词条总量**、**待补译**（警告色图标）、**可校对**（信息色图标）、**已发布**（完成色图标 + 进度条）。
+   - 每格配备 `40×40px`、`12px` 圆角、`11%` 混色底图标；激活筛选时呈现 `6%` 主色淡底与右上角 `6px` 主色圆点。
+4. **筛选面板（`[aria-label='筛选词条']`）**：纯白底，未聚焦的输入框与下拉选择使用 `--muted` 无边框软底，聚焦时显示标准焦点环。
+5. **悬浮批量操作气泡（`.selection-anchor` / `.selection-bubble`）**：
+   - 当有词条被选中时，通过 `position: sticky; top: 10px; height: 0` 悬浮吸附于工作区顶部，不占用列表垂直空间。
+   - 使用 `--popover` 背景、`16px` 圆角及冷靛阴影（`0 10px 32px #18235020, 0 2px 6px #18235010`），支持收起/展开与跨页全选提示条，集成复制键值对、AI 批量翻译、采纳/舍弃 AI 建议、批量校对通过、批量发布与批量删除。
 
-Selected-term snippets reuse TermExportDialog: show the frozen selection count, an authored language Select, and a bounded monospace read-only preview. Keep copy wording stable while busy, show skipped empty translations, and retain the preview when clipboard permission fails.
+### 双视图与卡片化行床表格
 
-### Iconography
+- **表格视图（默认表格与可选语言库 `.language-panel`）**：
+  - 使用浅灰紫行床 `--table-bed`（`color-mix(in srgb, var(--muted) 78%, var(--card))`）承托彼此分离的独立白行卡（`border-collapse: separate; border-spacing: 0 7px`，紧凑态 `3px`，行圆角 `10px`）。
+  - 表格容器设 `margin-inline: 9px` 与同色左右槽阴影，确保横向滚动时列内容干净裁切而不露出白底。
+  - 交互态：悬停/聚焦行亮起主色细边（`38%` `--primary`）与 `3%` 淡底；选中行呈 `8%` 主色底 + 左侧 `3px` 主色指示条；AI 暂存行（`data-staged='true'`）呈现琥珀色提示边框与 `7%` 淡底；原文列（`data-source='true'`）以 `5%` 主色淡底标明源语参照；模块标签使用 `--accent` 胶囊。
+  - 列宽基线：选择列 `40px`、操作列 `96px`、标识列 `180px`、译文列 `260px`（最多 4 行预览，空译文槽 `.empty-translation-cell` 呈柔和警告虚线框）。
+- **对照视图（`.compare-view`）**：
+  - 解除表格固定行高，将每条词条重组为上下结构的双语阅读卡（内边距 `14px 18px`）：顶部横向展示 Key、模块标签、状态徽章与操作，下方优先呈现主色淡底「原文」块，其余语言译文按 `flex: 1 1 225px` 网格并排对比，上方附 `语言名称 / 语言代码` 标识。
 
-Lucide is the canonical icon family. Use 14–18px outline icons in controls; icon-only actions require a localized accessible name and tooltip where the meaning is not universal.
+### 总览与其他页面
 
-### Motion
+- **项目总览**：保持 6 张独立紧凑指标卡（`.dashboard-metrics`：桌面 6 列、`<1280px` 3 列、`<640px` 2 列）与真实 API 统计图表；面板内部摘要使用分隔线形态 `.metric-strip--inline`。
 
-Motion communicates state changes in roughly 150–200ms. Avoid perpetual decorative animation in status badges. Spinners are reserved for active work, and reduced-motion preferences must remain usable.
+---
 
-### Content and data visualization
+## Elevation, Shapes & Components（阴影、圆角与组件）
 
-Use concise Simplified Chinese, explicit verbs, and consistent lifecycle vocabulary: 草稿、待翻译、待校对、待发布、已发布. Counts and percentages are compact context. Overview charts use real API data; empty data is distinct from zero. Daily activity is a straight-line area chart with an accessible daily-values disclosure. Language progress uses horizontal bars and explicit counts.
+### 圆角阶梯
 
-## Do's and Don'ts
+| 级别 | 数值 | 适用组件 |
+| --- | --- | --- |
+| 小圆角（`--radius-sm`） | `4px` | 迷你标签、复制 Key 按钮（`5px`） |
+| 基础控件（`--radius`） | `6px` | 按钮、输入框、下拉框、对照视图原文块 |
+| 通用面板（`--radius-xl`） | `8px` | `.workspace-panel`、`.metric-strip`、弹层对话框 |
+| 导航与切换器 | `9px` | 侧边栏导航项、`.view-switch` |
+| 账号与表格行 | `10px` | 侧边栏账号卡、表格独立行卡 |
+| 工作台容器 | `12px` | `.term-stats`、`.translation-table`、统计图标底、工具箱弹窗 |
+| 悬浮批量气泡 | `16px` | `.selection-bubble` |
 
-- **Do:** Keep source language, target language, Key, workflow status, and validation visible in the scanning path.
-- **Do:** Reuse semantic tokens and shared UI primitives across every workbench action.
-- **Don't:** Float bulk toolbars over navigation or content.
-- **Don't:** Replace missing content with ambiguous English placeholders or color-only status.
+### 阴影层级
 
-## Reference-led refactor (2026-10-20)
+- **面板微阴影**：`--panel-shadow: 0 2px 4px #22203505, 0 8px 28px #22203505`（Indigo 主题），基线回退为 `0 1px 3px color-mix(in srgb, var(--foreground) 3%, transparent)`。
+- **卡片行悬停**：`0 1px 2px #1529580a, 0 3px 7px #15295805`（常态）→ `0 3px 9px #26397612`（悬停）。
+- **真浮层**：`.selection-bubble` 与下拉菜单使用冷调深靛投影（`0 10px 32px #18235020, 0 2px 6px #18235010`）。
 
-The user approved implementing design-spec.md with flexibility rather than literal screenshot reproduction. Adopt teal primary/selection, white light panels, compact metric cards and chart-based overview. Keep the resizable sidebar, no global top bar, project directory rows and translation table workflows. Use 6px controls / 8px panels rather than strictly 4px controls so the application remains approachable. Existing theme/radius preferences continue to work.
+### 控件、图标与动效
 
-### Runtime mapping (Model B)
+- **图标规范**：统一使用 `lucide-vue-next` 线性图标，常规控件 `14–18px`，无文字图标按钮必须提供简体中文 `aria-label` 与 Tooltip。
+- **状态文案**：严格沿用生命周期词汇：`草稿`、`待翻译`、`待校对`、`待发布`、`已发布`；工作台统计维度对应 `词条总量`、`待补译`、`可校对`、`已发布`。
+- **动效规范**：状态过渡控制在 `120–200ms`（如表格行切换 `140–150ms`、`copy-term-key` `120ms`）；支持 `prefers-reduced-motion: reduce` 全局降级。
+- **特定业务组件**：`TermEditorSheet`、`TermExportDialog`（预览选定语种片段并展示空译文跳过提示）及 `TranslationPromptEditor` 复用项目内 `shadcn-vue`（Reka UI）原语。
 
-| Role                            | Canonical owner                            | Adapter / consumer                                                     |
-| ------------------------------- | ------------------------------------------ | ---------------------------------------------------------------------- |
-| Default and dark palette        | src/style.css :root / .dark                | Tailwind @theme inline → shared shadcn-vue controls                    |
-| Alternate palettes              | src/assets/themes.css                      | useSystemTheme → theme class; persisted store preserves user selection |
-| Radius                          | src/store/theme.ts default 0.375rem        | useSystemTheme → --radius → sm/md/lg/xl adapters                       |
-| Panel / metric / table geometry | src/style.css                              | workspace-panel, metric-strip, dashboard-metrics, table slots          |
-| Content accents                 | src/style.css --detail-\*                  | data-tone → detail-icon/detail-text/detail-badge/detail-progress       |
-| Scroll / overlays               | src/assets/scrollbar.css and AppUiProvider | Existing #app scroll ownership and Reka overlays                       |
+---
 
-### Intentional changes from the previous Helios direction
+## Do's and Don'ts（设计与实现准则）
 
-| Previous rule                  | Current implementation                                     | Decision                                 |
-| ------------------------------ | ---------------------------------------------------------- | ---------------------------------------- |
-| Neutral primary and navigation | Teal actions, pale teal active navigation                  | Approved reference direction             |
-| Connected metrics everywhere   | Independent overview cards; inline variant inside panels   | Improve scanning without nesting cards   |
-| 10px controls / 14px panels    | 6px controls / 8px panels                                  | Lighter, more precise reference geometry |
-| Multiple global token blocks   | style.css is canonical; index.css is a compatibility entry | Prevent import-order drift               |
+- **Do:** 在工作台扫描路径中始终保持「源语言 → 目标语种」语轨、Key/模块标识、工作流状态与校验提示清晰可见。
+- **Do:** 所有新增控件通过 `shadcn-vue` 官方组件与语义 token 构建，并在 Indigo 浅色与暗色模式下同步验证对比度。
+- **Do:** 为悬浮批量操作气泡 `.selection-bubble` 保留 `height: 0` 粘性锚点与收起开关，避免列表内容上下跳动或遮挡侧边栏。
+- **Don't:** 在卡片或行床外再套多层高对比框线；卡片行之间依赖 `--table-bed` 与 `7px` 行距自然分隔。
+- **Don't:** 使用未定义在主题 token 中的原始艳色替代文本或语义状态徽章。
 
-Content accents stay small: blue for context, teal for progress, amber for pending work and violet for AI. Status text uses readable foreground and labels/icons carry meaning independently of color. Business and recovery contracts remain in UX-CONTRACT.md.
+---
 
-## Real-data verification (2026-10-20)
+## Runtime Mapping（运行时映射表）
 
-The real localhost:5173 app was inspected after Helios login, with a 95-term / 17-language project. Translation columns use a fixed 260px width and wrap previews up to four lines; full content remains available through the existing accessible term-detail action, with a visible table hint. The selection, action, and identifier columns use base widths of 40px, 96px, and 180px. The module label uses at most half of the available identifier space to leave room for the Key. Horizontal scrolling belongs to the table. Overview resolves the same effective source language as the workbench and only flags target languages with missing translations. Local frontend access follows docs/helios-sso.md: use localhost:5173 consistently with the registered callback and allowed origin.
+| 角色 | 规范文件 | 作用说明 |
+| --- | --- | --- |
+| 默认主题与暗色适配 | `src/assets/themes.css`（`.theme-indigo` / `.theme-indigo.dark`） | 主色、表面色、边框、暗色深靛适配 |
+| 默认主题初始值与迁移 | `src/store/theme.ts` | 默认 `theme = 'indigo'`，旧默认 `teal` 自动迁移 |
+| 品牌标志 | `public/icon.svg`（`?v=swap`） | 互译双箭 N 矢量图标，用于 Favicon、侧边栏、登录页 |
+| 侧边栏与工作台配方 | `src/style.css` | `.nexus-brand`、`.project-bar`、`.view-switch`、`.term-stats`、`.selection-bubble`、卡片行床表格、`.compare-view` |
+| 备用主题清单 | `src/constants/themes.ts` | 10 套主题枚举与选择器色标，`useSystemTheme` 负责 DOM 同步 |
+| 滚动与全局容器 | `src/assets/scrollbar.css` & `AppUiProvider` | `#app` 独占页面滚动及 Reka 弹层锁 |
+
+---
+
+## 演进记录
+
+| 阶段 | 核心特征 | 决策说明 |
+| --- | --- | --- |
+| 早期 Helios 方向 | 黑白灰中性主色、紧凑内联条、10px/14px 圆角 | 初始基线方案 |
+| 2026-10 参考图重构 | Teal 青绿主色、纯白侧边栏、6px/8px 轻量几何 | 见历史归档 `design-spec.md` |
+| **2026-12 Indigo 视觉升级（当前）** | **Indigo 靛蓝紫默认主题、浅冰蓝渐变侧边栏、通栏 `.project-bar`、对照/表格双视图、卡片行床表格、悬浮 `.selection-bubble`、精简账号底栏及「互译双箭 N」新 Logo** | **与当前生产代码及工作台体验全面对齐** |
