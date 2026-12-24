@@ -26,6 +26,7 @@ export interface SessionUser {
   nickname?: string
   name?: string
   email?: string
+  avatar?: string
   avatar_url?: string
   role: string
 }

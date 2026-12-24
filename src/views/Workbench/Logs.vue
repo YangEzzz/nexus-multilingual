@@ -16,6 +16,7 @@ import { computed, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { toast } from 'vue-sonner'
 import { listProjectLogs } from '@/api/projects'
+import { avatarSrc } from '@/utils/helios-profile'
 
 defineOptions({ name: 'ProjectLogs' })
 
@@ -278,7 +279,7 @@ onMounted(() => {
             <div class="min-w-0">
               <div class="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-sm">
                 <UiAvatar class="size-6 shrink-0 border border-border">
-                  <UiAvatarImage v-if="log.user?.avatar_url" :src="log.user.avatar_url" />
+                  <UiAvatarImage v-if="log.user?.avatar_url" :src="avatarSrc(log.user.avatar_url)" class="object-cover" />
                   <UiAvatarFallback class="text-xs">
                     <UserIcon v-if="!log.user?.nickname" class="size-3" />
                     <template v-else>

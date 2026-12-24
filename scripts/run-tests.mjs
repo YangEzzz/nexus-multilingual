@@ -28,6 +28,14 @@ function term(id = '1') {
 }
 
 try {
+  await check('Helios avatar origins and department labels', async () => {
+    const { avatarSrc, departmentLabel } = await server.ssrLoadModule('/src/utils/helios-profile.ts')
+    assert.equal(avatarSrc('/uploads/avatars/a.jpeg'), 'https://helios-api.team-tool.top/uploads/avatars/a.jpeg')
+    assert.equal(avatarSrc('https://cdn.example/a.jpg'), 'https://cdn.example/a.jpg')
+    assert.equal(avatarSrc(null), '')
+    assert.equal(departmentLabel([{ name: '研发部' }, { name: '停用', status: 'disabled' }, { name: '设计部' }]), '研发部、设计部')
+    assert.equal(departmentLabel(undefined), '')
+  })
   const json = await server.ssrLoadModule('/src/lib/import-json.ts')
   const drafts = await server.ssrLoadModule('/src/lib/term-draft.ts')
   const translation = await server.ssrLoadModule('/src/composables/use-term-translation.ts')

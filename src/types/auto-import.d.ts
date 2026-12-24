@@ -15,9 +15,11 @@ declare global {
   const THEMES: typeof import('../constants/themes').THEMES
   const THEME_LABELS: typeof import('../constants/themes').THEME_LABELS
   const THEME_PRIMARY_COLORS: typeof import('../constants/themes').THEME_PRIMARY_COLORS
+  const applyDefaultPrompt: typeof import('../composables/use-translation-prompt').applyDefaultPrompt
   const computed: typeof import('vue').computed
   const createApp: typeof import('vue').createApp
   const customRef: typeof import('vue').customRef
+  const defaultPrompt: typeof import('../composables/use-translation-prompt').defaultPrompt
   const defineAsyncComponent: typeof import('vue').defineAsyncComponent
   const defineComponent: typeof import('vue').defineComponent
   const definePage: typeof import('vue-router/experimental').definePage
@@ -51,10 +53,12 @@ declare global {
   const onUnmounted: typeof import('vue').onUnmounted
   const onUpdated: typeof import('vue').onUpdated
   const onWatcherCleanup: typeof import('vue').onWatcherCleanup
+  const promptStorageReady: typeof import('../composables/use-translation-prompt').promptStorageReady
   const provide: typeof import('vue').provide
   const reactive: typeof import('vue').reactive
   const readonly: typeof import('vue').readonly
   const ref: typeof import('vue').ref
+  const refreshDefaultPrompt: typeof import('../composables/use-translation-prompt').refreshDefaultPrompt
   const resolveComponent: typeof import('vue').resolveComponent
   const shallowReactive: typeof import('vue').shallowReactive
   const shallowReadonly: typeof import('vue').shallowReadonly
