@@ -29,6 +29,8 @@ export function useTermTranslation(
       })
       if (!ticket.isCurrent() || !options.isActive() || JSON.stringify(term) !== original)
         return 'skipped'
+      if (options.languages.some(code => !result.translations?.[code]?.trim()))
+        throw new Error('返回的译文不完整，请重试')
       applyTranslation(term, result.translations, options.languages)
       return 'success'
     }

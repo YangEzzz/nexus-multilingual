@@ -16,6 +16,7 @@ const props = defineProps<{
   dirty: boolean
   canReview: boolean
   canPublish: boolean
+  navigating: boolean
   saving: boolean
   reviewing: boolean
   publishing: boolean
@@ -26,6 +27,7 @@ const props = defineProps<{
   placeholderDiff: (term: TermItem, code: string) => PlaceholderDiff
 }>()
 const emit = defineEmits<{
+  focusLanguage: [code: string]
   close: []
   prev: []
   next: []
@@ -44,7 +46,7 @@ const statusMeta = {
   review: { label: '待发布', tone: 'info' },
   published: { label: '已发布', tone: 'success' },
 } as const
-const busy = computed(() => props.saving || props.reviewing || props.publishing || props.translating)
+const busy = computed(() => props.navigating || props.saving || props.reviewing || props.publishing || props.translating)
 const langFilter = ref<'all' | 'missing' | 'issues'>('all')
 
 watch(() => term.value?.id, () => {
@@ -54,9 +56,10 @@ watch(() => term.value?.id, () => {
 })
 
 function focusTranslation(event?: Event) {
-  if (!props.focusLanguage)
+  const code = props.focusLanguage || targetOnlyLanguages.value.find(lang => !term.value?.translations[lang.code]?.trim())?.code || targetOnlyLanguages.value[0]?.code
+  if (!code)
     return
-  const field = document.getElementById(`term-editor-${props.focusLanguage}`)
+  const field = document.getElementById(`term-editor-${code}`)
   if (!(field instanceof HTMLTextAreaElement) || field.disabled)
     return
   event?.preventDefault()
@@ -64,8 +67,8 @@ function focusTranslation(event?: Event) {
   field.scrollIntoView({ block: 'center', inline: 'nearest' })
 }
 
-watch(() => props.saving, (saving) => {
-  if (!saving && props.open && !props.error)
+watch(busy, (working) => {
+  if (!working && props.open && !props.error)
     focusTranslation()
 }, { flush: 'post' })
 
@@ -73,7 +76,19 @@ function saveShortcut(event: KeyboardEvent) {
   if (event.isComposing || event.repeat || props.confirming || busy.value || !props.dirty || !props.can('term.edit'))
     return
   event.preventDefault()
-  emit('save')
+  emit('save', event.shiftKey && props.hasNext)
+}
+
+function moveShortcut(event: KeyboardEvent, direction: -1 | 1) {
+  if (event.isComposing || event.repeat || props.confirming || busy.value || event.ctrlKey || event.metaKey || event.shiftKey)
+    return
+  if (event.target instanceof HTMLElement && event.target.closest('[role="combobox"], [role="listbox"]'))
+    return
+  event.preventDefault()
+  if (direction === 1 && props.hasNext)
+    emit('next')
+  if (direction === -1 && props.hasPrev)
+    emit('prev')
 }
 
 function placeholderError(code: string) {
@@ -124,7 +139,7 @@ const currentStatusMeta = computed(() => {
 
 <template>
   <UiSheet :open="open" @update:open="value => { if (!value && !confirming) emit('close') }">
-    <UiSheetContent class="term-editor-panel flex w-full flex-col gap-0 overflow-hidden p-0 sm:max-w-[520px]" @open-auto-focus="focusTranslation" @keydown.ctrl.enter="saveShortcut" @keydown.meta.enter="saveShortcut">
+    <UiSheetContent class="term-editor-panel flex w-full flex-col gap-0 overflow-hidden p-0 sm:max-w-[520px]" @open-auto-focus="focusTranslation" @keydown.ctrl.enter="saveShortcut" @keydown.meta.enter="saveShortcut" @keydown.alt.up="moveShortcut($event, -1)" @keydown.alt.down="moveShortcut($event, 1)">
       <template v-if="term">
         <UiSheetHeader class="border-b bg-muted/30 px-6 py-4">
           <div class="flex flex-wrap items-center justify-between gap-2 pr-8">
@@ -145,19 +160,19 @@ const currentStatusMeta = computed(() => {
                 variant="outline"
                 size="icon"
                 class="size-7"
-                aria-label="上一条词条"
+                aria-label="上一条词条" aria-keyshortcuts="Alt+ArrowUp" title="上一条 · Alt + ↑"
                 :disabled="busy || confirming || !hasPrev"
                 @click="emit('prev')"
               >
                 <ChevronLeft class="size-3.5" />
               </UiButton>
-              <span class="min-w-11 text-center text-xs tabular-nums text-muted-foreground">{{ positionLabel }}</span>
+              <span class="min-w-11 text-center text-xs tabular-nums text-muted-foreground">{{ navigating ? '加载中…' : positionLabel }}</span>
               <UiButton
                 type="button"
                 variant="outline"
                 size="icon"
                 class="size-7"
-                aria-label="下一条词条"
+                aria-label="下一条词条" aria-keyshortcuts="Alt+ArrowDown" title="下一条 · Alt + ↓"
                 :disabled="busy || confirming || !hasNext"
                 @click="emit('next')"
               >
@@ -168,7 +183,7 @@ const currentStatusMeta = computed(() => {
           <p v-if="term.key" class="truncate font-mono text-sm font-semibold text-primary" :title="term.key">
             {{ term.key }}
           </p>
-          <UiSheetDescription>Ctrl / ⌘ + Enter 保存修改 · AI 翻译需要人工复核。</UiSheetDescription>
+          <UiSheetDescription>Ctrl / ⌘ + Enter 保存，加 Shift 保存并下一条。Alt + ↑ / ↓ 切换词条。AI 翻译需人工复核。</UiSheetDescription>
         </UiSheetHeader>
         <UiScrollArea :key="term.id" class="min-h-0 flex-1">
           <div class="space-y-6 p-6">
@@ -211,12 +226,12 @@ const currentStatusMeta = computed(() => {
                   <span class="rounded bg-accent px-1.5 py-0.5 text-xs font-medium text-accent-foreground">原文</span>
                 </div>
                 <UiTextarea
-                  :id="`term-editor-${sourceLanguage.code}`"
-                  v-model="term.translations[sourceLanguage.code]"
+                  :id="`term-editor-${sourceLanguage.code}`" v-model="term.translations[sourceLanguage.code]"
                   class="min-h-16 resize-none bg-background"
                   :disabled="busy || !can('term.translate')"
                   :aria-invalid="Boolean(placeholderError(sourceLanguage.code))"
                   :aria-describedby="placeholderError(sourceLanguage.code) ? `term-editor-error-${sourceLanguage.code}` : undefined"
+                  @focus="emit('focusLanguage', sourceLanguage.code)"
                   @update:model-value="emit('translationUpdate', term)"
                 />
                 <p v-if="placeholderError(sourceLanguage.code)" :id="`term-editor-error-${sourceLanguage.code}`" class="text-xs text-destructive">
@@ -267,12 +282,12 @@ const currentStatusMeta = computed(() => {
                   <code class="rounded bg-muted px-1.5 py-0.5 font-mono text-xs font-normal text-muted-foreground">{{ language.code }}</code>
                 </UiLabel>
                 <UiTextarea
-                  :id="`term-editor-${language.code}`"
-                  v-model="term.translations[language.code]"
+                  :id="`term-editor-${language.code}`" v-model="term.translations[language.code]"
                   class="min-h-16 resize-none"
                   :disabled="busy || !can('term.translate')"
                   :aria-invalid="Boolean(placeholderError(language.code))"
                   :aria-describedby="placeholderError(language.code) ? `term-editor-error-${language.code}` : undefined"
+                  @focus="emit('focusLanguage', language.code)"
                   @update:model-value="emit('translationUpdate', term)"
                 />
                 <p v-if="placeholderError(language.code)" :id="`term-editor-error-${language.code}`" class="text-xs text-destructive">
@@ -298,7 +313,7 @@ const currentStatusMeta = computed(() => {
           </UiButton>
         </div>
         <UiSheetFooter class="flex-row flex-wrap border-t bg-muted/30 p-4">
-          <UiButton variant="outline" :disabled="saving || reviewing || publishing" @click="emit('close')">
+          <UiButton variant="outline" :disabled="busy" @click="emit('close')">
             取消
           </UiButton>
           <UiButton v-if="canReview" v-permission="'term.review'" variant="outline" :disabled="busy" @click="emit('review')">
@@ -307,7 +322,7 @@ const currentStatusMeta = computed(() => {
           <UiButton v-permission="'term.edit'" aria-keyshortcuts="Control+Enter Meta+Enter" :disabled="!dirty || busy" @click="emit('save')">
             <Loader2 v-if="saving" class="size-4 animate-spin" /><Save v-else class="size-4" />保存修改
           </UiButton>
-          <UiButton v-if="hasNext && dirty" v-permission="'term.edit'" variant="outline" :disabled="busy" @click="emit('save', true)">
+          <UiButton v-if="hasNext && dirty" v-permission="'term.edit'" aria-keyshortcuts="Control+Shift+Enter Meta+Shift+Enter" variant="outline" :disabled="busy" @click="emit('save', true)">
             保存并下一条<ChevronRight class="size-4" />
           </UiButton>
           <UiButton v-if="canPublish" v-permission="'term.publish'" :disabled="busy || dirty" @click="emit('publish')">

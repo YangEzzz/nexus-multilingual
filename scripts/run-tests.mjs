@@ -3,7 +3,7 @@ import path from 'node:path'
 import process from 'node:process'
 import { fileURLToPath } from 'node:url'
 import { createServer } from 'vite'
-import { effectScope, reactive } from 'vue'
+import { effectScope, nextTick, reactive, ref } from 'vue'
 import { checkAPIBoundaries } from './api-contracts.mjs'
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
@@ -35,6 +35,109 @@ try {
     assert.equal(avatarSrc(null), '')
     assert.equal(departmentLabel([{ name: '研发部' }, { name: '停用', status: 'disabled' }, { name: '设计部' }]), '研发部、设计部')
     assert.equal(departmentLabel(undefined), '')
+  })
+  const { useTermEditing } = await server.ssrLoadModule('/src/composables/use-term-editing.ts')
+  await check('table edit locks scope, retries and submits only changed unpublished rows', async () => {
+    const rows = ref([term(), { ...term('2'), status: 'published' }, term('3'), term('4')])
+    const edit = useTermEditing(rows)
+    const selected = new Map(rows.value.slice(0, 3).map(row => [row.id, row]))
+    edit.begin(selected)
+    selected.clear()
+    for (const i of [0, 1, 3])
+      rows.value[i].translations.en = 'changed'
+    assert.deepEqual([...edit.changedIds.value], ['1'])
+    await assert.rejects(edit.persist(async () => Promise.reject(new Error('offline'))), /offline/)
+    assert.equal(edit.isGlobalEditing.value, true)
+    const pending = deferred()
+    const save = edit.persist((payload) => {
+      assert.deepEqual(payload.map(row => row.id), [1])
+      return pending.promise
+    })
+    assert.equal(await edit.persist(assert.fail), 0)
+    assert.equal(await edit.discard(assert.fail), undefined)
+    pending.resolve()
+    assert.equal(await save, 1)
+    assert.equal(edit.isGlobalEditing.value, false)
+  })
+  await check('stale saves cannot close another project draft and discard restores selection', async () => {
+    const rows = ref([term()])
+    const edit = useTermEditing(rows)
+    edit.begin(new Map([['1', rows.value[0]]]))
+    rows.value[0].key = 'old'
+    const pending = deferred()
+    const save = edit.persist(() => pending.promise)
+    edit.reset()
+    rows.value = [term('2')]
+    edit.begin(new Map([['2', rows.value[0]], ['3', term('3')]]))
+    rows.value[0].key = 'new'
+    pending.resolve()
+    assert.equal(await save, 0)
+    assert.equal(await edit.discard(async () => false), undefined)
+    assert.equal(rows.value[0].key, 'new')
+    const restored = await edit.discard(async () => true)
+    assert.equal(rows.value[0].key, '2')
+    assert.equal(restored.get('3').key, '3')
+  })
+  const { useTermSelection } = await server.ssrLoadModule('/src/composables/use-term-selection.ts')
+  const { useTermFilters } = await server.ssrLoadModule('/src/composables/use-term-filters.ts')
+  await check('filtered selection preserves exclusions and counts across pages', () => {
+    const rows = ref([term(), term('2')])
+    const selection = useTermSelection(rows, ref(4), ref({ pending: 4, published: 0, draft: 0, review: 0 }))
+    selection.handleSelectAll(true)
+    assert.equal(selection.canSelectAllFiltered.value, true)
+    selection.selectAllFilteredTerms()
+    selection.toggleSelectTerm('1', false)
+    assert.equal(selection.checkboxAllState.value, 'indeterminate')
+    rows.value = [term('3'), term('4')]
+    selection.handleSelectAll(false)
+    assert.deepEqual(selection.excludedTermIds.value, ['1', '3', '4'])
+    assert.equal(selection.selectedStatusCounts.value.pending, 1)
+    selection.handleSelectAll(true)
+    assert.equal(selection.selectedCount.value, 3)
+    selection.forgetTerm('1')
+    assert.deepEqual(selection.excludedTermIds.value, [])
+  })
+  await check('undo restores filters, selection, page and size, project switch cancels pending reload', async () => {
+    const scope = effectScope()
+    const totalTerms = ref(100)
+    const selection = useTermSelection(ref([term()]), totalTerms, ref({ pending: 100 }))
+    let loads = 0
+    const filters = scope.run(() => useTermFilters({
+      selection,
+      totalTerms,
+      totalPages: ref(10),
+      isTranslator: ref(true),
+      locked: () => false,
+      busy: () => false,
+      invalidate: () => {},
+      reload: () => {
+        loads++
+      },
+    }))
+    filters.searchIn.value = 'lang:de'
+    filters.searchQuery.value = 'Hallo'
+    await nextTick()
+    filters.acceptPage(3)
+    selection.handleSelectAll(true)
+    await nextTick()
+    filters.clearAllFilters()
+    await nextTick()
+    filters.pageSize.value = 50
+    await nextTick()
+    filters.undoSelectionReset()
+    await nextTick()
+    assert.equal(filters.getTermListParams().search_in, 'lang:de')
+    assert.equal(filters.getTermListParams().exclude_draft, true)
+    assert.equal(filters.pageStart.value, 21)
+    assert.deepEqual(selection.selectedTermIds.value, ['1'])
+    filters.resetProjectFilters()
+    await nextTick()
+    await new Promise(resolve => setTimeout(resolve, 10))
+    assert.equal(filters.hasActiveFilters.value, false)
+    assert.equal(filters.selectionUndo.value, null)
+    assert.equal(selection.selectedCount.value, 0)
+    assert.equal(loads, 0)
+    scope.stop()
   })
   const json = await server.ssrLoadModule('/src/lib/import-json.ts')
   const drafts = await server.ssrLoadModule('/src/lib/term-draft.ts')
@@ -112,6 +215,12 @@ try {
     waiting.resolve({ translations: { en: 'AI edit' } })
     assert.equal(await pending, 'skipped')
     assert.equal(target.translations.en, 'human edit')
+  })
+  await check('partial AI responses preserve the draft for retry', async () => {
+    const target = term()
+    const service = translation.useTermTranslation(async () => ({ translations: { en: 'new' } }), () => ({ isCurrent: () => true }))
+    await assert.rejects(service.translate(target, { template: '', languages: ['en', 'de'], placeholderRule: '', isActive: () => true }), /不完整/)
+    assert.equal(target.translations.en, 'original')
   })
   await check('successful translation retains human review stage for both surfaces', async () => {
     const target = term()

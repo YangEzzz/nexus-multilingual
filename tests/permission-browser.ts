@@ -160,7 +160,6 @@ const run = async () => {
         ['AI 批量翻译', 'term.translate'],
         ['批量校对通过', 'term.review'],
         ['批量发布', 'term.publish'],
-        ['批量删除', 'term.delete'],
       ] as const) {
         const button = [...document.querySelectorAll('button')].find(el => el.textContent?.includes(label))!
         check(Boolean(button), `${role}: 工作台 ${label} 入口渲染`)
@@ -168,6 +167,19 @@ const run = async () => {
       }
     }
     // Reka 下拉菜单内容通过 Portal 挂载，验证指令在传送后的真实菜单项上生效。
+    auth.user = { id: 'fixture', role: 'admin' }
+    await nextTick()
+    const more = document.querySelector<HTMLButtonElement>('[aria-label="更多批量操作"]')!
+    more.click()
+    await new Promise(resolve => setTimeout(resolve, 100))
+    for (const role of roles) {
+      auth.user = { id: 'fixture', role }
+      await nextTick()
+      const item = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(el => el.textContent?.includes('批量删除'))
+      check(Boolean(item?.checkVisibility()) === hasPermission(role, 'term.delete'), `${role}: 批量删除菜单权限`)
+    }
+    more.click()
+    await new Promise(resolve => setTimeout(resolve, 200))
     const tools = document.querySelector<HTMLButtonElement>('[aria-label="打开工作台工具箱"]')!
     tools.click()
     await new Promise(resolve => setTimeout(resolve, 100))
@@ -175,8 +187,8 @@ const run = async () => {
       auth.user = { id: 'fixture', role }
       await nextTick()
       const item = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(el => el.textContent?.includes('导入多语言 JSON'))!
-      check(Boolean(item), `${role}: Portal 菜单渲染`)
-      check(item.checkVisibility() === hasPermission(role, 'term.import'), `${role}: Portal 导入菜单权限`)
+      check(Boolean(item) === hasPermission(role, 'term.import'), `${role}: Portal 导入分组渲染`)
+      check(Boolean(item?.checkVisibility()) === hasPermission(role, 'term.import'), `${role}: Portal 导入菜单权限`)
     }
     workbenchApp.unmount()
   }

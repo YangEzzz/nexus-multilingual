@@ -37,6 +37,7 @@ const items = [
   { id: 3, module: 'projects', key: 'project.create', description: '创建新的翻译项目', status: 'review', translations: [{ language_code: 'zh', content: '新建项目' }, { language_code: 'en', content: 'Create project' }] },
 ]
 let fixturePrompt = ''
+let failTranslation = params.has('translation-error')
 let failReview = true
 let failSnippet = params.has('snippet-error')
 // Dev-only entry: all API traffic is intercepted, including writes. Never touches real data.
@@ -90,6 +91,18 @@ window.fetch = async (input, init) => {
   }
   else if (path.endsWith('/logs')) {
     data = [{ id: 1, user_id: 1, action: '更新译文', created_at: '2026-10-14T08:00:00Z', term: { key: 'action.save', module: 'common' }, user: { nickname: '测试管理员' } }]
+  }
+  else if (path.endsWith('/ai/translate')) {
+    const body = input instanceof Request ? await input.clone().json() : JSON.parse(String(init?.body))
+    await new Promise(resolve => setTimeout(resolve, 300))
+    if (failTranslation) {
+      failTranslation = false
+      return new Response(JSON.stringify({ code: 500, message: '模拟翻译失败' }))
+    }
+    const sample: Record<string, string> = body.prompt.includes('保存修改')
+      ? { de: 'Änderungen sichern', en: 'Save all changes' }
+      : { de: 'Projekt erstellen', en: 'Create a project' }
+    data = { translations: Object.fromEntries(body.target_languages.map((code: string) => [code, sample[code]])) }
   }
   else if (path.endsWith('/ai/prompt')) {
     if (method === 'POST')

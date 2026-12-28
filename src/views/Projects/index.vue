@@ -631,6 +631,11 @@ onMounted(() => Promise.all([loadProjects(), loadAvailableLanguages()]))
   border-color: color-mix(in srgb, var(--primary) 35%, var(--border));
   box-shadow: 0 6px 20px #2329560c;
 }
+@media (hover: hover) and (prefers-reduced-motion: no-preference) {
+  .project-card:hover {
+    transform: translateY(-1px);
+  }
+}
 .project-mark {
   display: grid;
   place-items: center;

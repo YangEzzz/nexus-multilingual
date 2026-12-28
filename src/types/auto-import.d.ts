@@ -89,7 +89,10 @@ declare global {
   const useSlots: typeof import('vue').useSlots
   const useSystemTheme: typeof import('../composables/use-system-theme').useSystemTheme
   const useTemplateRef: typeof import('vue').useTemplateRef
+  const useTermEditing: typeof import('../composables/use-term-editing').useTermEditing
+  const useTermFilters: typeof import('../composables/use-term-filters').useTermFilters
   const useTermImport: typeof import('../composables/use-term-import').useTermImport
+  const useTermSelection: typeof import('../composables/use-term-selection').useTermSelection
   const useTermTranslation: typeof import('../composables/use-term-translation').useTermTranslation
   const useThemeStore: typeof import('../store/theme').useThemeStore
   const watch: typeof import('vue').watch
