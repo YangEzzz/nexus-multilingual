@@ -130,6 +130,19 @@ try {
     assert.equal(filters.getTermListParams().exclude_draft, true)
     assert.equal(filters.pageStart.value, 21)
     assert.deepEqual(selection.selectedTermIds.value, ['1'])
+    filters.selectedModule.value = 'common'
+    await nextTick()
+    selection.handleSelectAll(true)
+    filters.platform.value = '8'
+    await nextTick()
+    assert.equal(filters.getTermListParams().platform_id, 8)
+    assert.equal(filters.getTermListParams().module, undefined)
+    assert.equal(filters.currentPage.value, 1)
+    assert.equal(selection.selectedCount.value, 0)
+    assert.equal(filters.selectionUndo.value, null)
+    filters.missingKey.value = true
+    await nextTick()
+    assert.equal(filters.getTermListParams().missing_key, true)
     filters.resetProjectFilters()
     await nextTick()
     await new Promise(resolve => setTimeout(resolve, 10))
@@ -147,6 +160,13 @@ try {
   const tables = await server.ssrLoadModule('/src/components/data-table/use-generate-vue-table.ts')
   const { resolveSourceLanguage } = await server.ssrLoadModule('/src/lib/source-language.ts')
   const { mapApiTerm, batchTermUpdatePayload } = await server.ssrLoadModule('/src/lib/terms.ts')
+  await check('saving one platform preserves the current numeric ID and leading zeroes', () => {
+    const row = mapApiTerm({ id: 3, platform_id: 9, module: 'err', key: '00401', platforms: [{ platform_id: 9, module: 'err', key: '00401' }] })
+    const body = batchTermUpdatePayload(row)
+    assert.equal(body.platform_id, 9)
+    assert.equal(body.key, '00401')
+    assert.equal('platforms' in body, false)
+  })
   await check('batch save serializes mapped term IDs as Go-compatible JSON numbers', () => {
     const mapped = mapApiTerm({ id: 95, module: 'common', key: 'save', description: '', status: 'pending', translations: [{ language_code: 'en', content: 'Save' }] })
     assert.equal(mapped.id, '95')
@@ -291,6 +311,9 @@ finally {
 
 const apiTestSignal = new AbortController().signal
 await checkAPIBoundaries(root, [
+  ['platforms', 'listPlatforms', [7], { method: 'get', url: '/projects/7/platforms' }],
+  ['platforms', 'changePlatforms', [7, { action: 'split', ids: [2] }], { method: 'post', url: '/projects/7/terms/platforms', data: { action: 'split', ids: [2] } }],
+  ['platforms', 'savePlatform', [7, { id: 2 }, true], { method: 'post', url: '/projects/7/platforms', data: { id: 2 }, params: { delete: true } }],
   ['projects', 'listProjects', [], { method: 'get', url: '/projects' }],
   ['projects', 'getProject', ['a/b', { params: { limit: 10 } }], { method: 'get', url: '/projects/a%2Fb', params: { limit: 10 } }],
   ['projects', 'createProject', [{ data: { name: 'test' } }], { method: 'post', url: '/projects', data: { name: 'test' } }],

@@ -1,15 +1,17 @@
 <script setup lang="ts">
-import type { BatchCreateResult, Project, ProjectLanguage, TermDTO, TermItem, Translation } from '@/types/domain'
+import type { BatchCreateResult, Platform, PlatformLink, Project, ProjectLanguage, TermDTO, TermItem, Translation } from '@/types/domain'
 import { useEventListener, useStorage } from '@vueuse/core'
 import { Activity, ArrowLeftRight, ArrowRight, CheckCircle2, ChevronDown, Columns3, Copy, Download, Edit3, FolderKanban, Globe, LayoutList, ListPlus, Loader2, Pin, Plus, RotateCcw, Rows3, Search, Table2, Trash2, Upload, Wand2, Wrench, X } from 'lucide-vue-next'
 import { computed, onMounted, ref, watch } from 'vue'
 import { onBeforeRouteLeave, onBeforeRouteUpdate, useRoute, useRouter } from 'vue-router'
 import { toast } from 'vue-sonner'
-
+import { listPlatforms, previewExport } from '@/api/platforms'
 import { getProject, listProjectLanguages, listProjects } from '@/api/projects'
-
 import { batchCreateTerms, batchUpdateTerms, copyTermExport, createTerm, downloadTermsExcel, downloadTermsJson, executeTermBulk, listTerms, previewTermBulk, deleteTerm as requestDeleteTerm, publishTerm as requestPublishTerm, updateTerm } from '@/api/terms'
+import PlatformConfirm from '@/components/PlatformConfirm.vue'
+
 import TranslationPromptEditor from '@/components/TranslationPromptEditor.vue'
+
 import { useDiscardConfirmation } from '@/composables/use-discard-confirmation'
 import { usePermission } from '@/composables/use-permission'
 import { useRequestScope } from '@/composables/use-request-scope'
@@ -27,6 +29,8 @@ import { diffPlaceholders, extractPlaceholders } from '@/lib/placeholders'
 import { resolveSourceLanguage } from '@/lib/source-language'
 import { mapApiTerm, termUpdatePayload } from '@/lib/terms'
 import LocaleReleaseDialog from './components/LocaleReleaseDialog.vue'
+import PlatformActions from './components/PlatformActions.vue'
+import PlatformFields from './components/PlatformFields.vue'
 import TermEditorSheet from './components/TermEditorSheet.vue'
 import TermExportDialog from './components/TermExportDialog.vue'
 import TermFilterBar from './components/TermFilterBar.vue'
@@ -39,6 +43,7 @@ import TranslationReview from './components/TranslationReview.vue'
 defineOptions({ name: 'Workbench' })
 
 interface BatchCreateRow {
+  platforms?: PlatformLink[]
   clientId: string
   key: string
   module: string
@@ -73,7 +78,7 @@ type BulkOperation = 'approve_review' | 'publish' | 'delete'
 interface TermBulkScope {
   mode: 'explicit' | 'filtered'
   ids?: number[]
-  filter?: Record<string, string | boolean | undefined>
+  filter?: Record<string, string | boolean | number | undefined>
   excluded_ids?: number[]
 }
 
@@ -90,6 +95,7 @@ interface TermBulkResult {
 type Language = ProjectLanguage
 
 // Only languages configured for this project; drives table columns
+const confirmation = ref<InstanceType<typeof PlatformConfirm>>()
 const TERM_IDENTIFIER_COLUMN_WIDTH = 180
 const targetLanguages = ref<Language[]>([])
 const availableLanguages = ref<Language[]>([])
@@ -285,6 +291,15 @@ const route = useRoute()
 const router = useRouter()
 const { role, can } = usePermission()
 
+const platforms = ref<Platform[]>([])
+const platformLoadFailed = ref(false)
+const multi = computed(() => platforms.value.length > 1)
+const platformDialog = ref(false)
+const platformTerm = ref<TermItem>()
+const resourceId = ref(0)
+const pendingResource = ref<() => void>()
+const newLinks = ref<PlatformLink[]>([])
+const resource = computed(() => platforms.value.find(p => p.id === resourceId.value))
 const projectId = computed(() => typeof route.query.project === 'string' ? route.query.project : '')
 const requestScope = useRequestScope(() => projectId.value)
 const translationService = useTermTranslation(requestAITranslation, requestScope.capture)
@@ -368,6 +383,8 @@ const filters = useTermFilters({
 })
 
 const {
+  platform,
+  missingKey,
   getTermFilterParams,
   getTermListParams,
   selectedStatus,
@@ -513,6 +530,7 @@ async function refreshData() {
   if (!ticket.isCurrent())
     return
   await Promise.all([
+    loadPlatforms(),
     loadProjectLanguages(),
     loadTerms(),
     loadProjectDetails(),
@@ -629,8 +647,9 @@ const newTermForm = ref({
 })
 
 function addNewTerm() {
-  if (!can('term.create'))
+  if (!can('term.create') || !platforms.value.length)
     return
+  newLinks.value = initialLinks()
   newTermForm.value = {
     module: '',
     key: '',
@@ -644,19 +663,19 @@ function addNewTerm() {
 }
 
 async function submitNewTerm() {
-  if (submittingTerm.value)
+  if (submittingTerm.value || !platforms.value.length)
     return
   if (!can('term.create'))
     return
-  if (!newTermForm.value.key) {
-    toast.error('必须填写词条 Key')
+  if (multi.value ? !newLinks.value.length : !newTermForm.value.key) {
+    toast.error(multi.value ? '请选择适用端' : '必须填写词条 Key')
     return
   }
   submittingTerm.value = true
   try {
     await createTerm(projectId.value, {
 
-      data: newTermForm.value,
+      data: { ...newTermForm.value, platforms: multi.value ? newLinks.value : undefined },
     })
     toast.success('词条创建成功')
     showAddTermModal.value = false
@@ -788,13 +807,13 @@ const bulkActionMeta: Record<BulkOperation, { title: string, verb: string, descr
   publish: {
     title: '确认批量发布？',
     verb: '发布',
-    description: '可执行词条将立即更新线上内容。',
+    description: '将更新共享词条的发布状态。各端线上语言文件仍需由管理员单独发布。',
     success: '批量发布完成',
   },
   delete: {
     title: '确认批量删除？',
     verb: '永久删除',
-    description: '可执行词条及其翻译将被永久删除，此操作不可恢复。',
+    description: '将永久删除整个词条、所有端的关联和共享译文。仅移除某端请使用「批量调整适用端」。',
     success: '批量删除完成',
   },
 }
@@ -828,6 +847,7 @@ function getBulkScope(): TermBulkScope {
   }
   return {
     mode: 'explicit',
+    filter: { platform_id: Number(platform.value) || undefined },
     ids: selectedTermIds.value.map(Number),
   }
 }
@@ -991,6 +1011,7 @@ function parseBatchCreateLine(line: string, index: number): BatchCreateRow {
   const separatorIndex = tabIndex >= 0 ? tabIndex : pipeIndex
 
   return {
+    platforms: multi.value ? initialLinks().map(l => ({ ...l, module: batchDefaultModule.value.trim(), key: separatorIndex >= 0 ? text.slice(0, separatorIndex).trim() : '' })) : undefined,
     clientId: `row-${Date.now()}-${index + 1}`,
     key: separatorIndex >= 0 ? text.slice(0, separatorIndex).trim() : '',
     module: batchDefaultModule.value.trim(),
@@ -1036,6 +1057,11 @@ const batchRowErrors = computed(() => {
     const key = row.key.trim()
     const module = row.module.trim()
     const identity = `${module}\u0000${key}`
+    if (row.platforms) {
+      if (!row.platforms.length || !row.sourceText.trim())
+        errors.set(row.clientId, '请填写原文并选择端')
+      continue
+    }
     if (!key)
       errors.set(row.clientId, '请填写 Key')
     else if (key.length > 255)
@@ -1077,6 +1103,7 @@ async function submitBatchCreate() {
       data: {
         terms: batchCreateRows.value.map(row => ({
           clientId: row.clientId,
+          platforms: row.platforms,
           key: row.key.trim(),
           module: row.module.trim(),
           description: row.description.trim(),
@@ -1309,7 +1336,7 @@ async function approveDrawerReview() {
   if (!activeDrawerTerm.value)
     return
 
-  if (!activeDrawerTerm.value.key?.trim()) {
+  if (!activeDrawerTerm.value.key?.trim() && (platform.value || !activeDrawerTerm.value.platforms?.some(l => l.key))) {
     toast.error('无法校对通过', { description: '请先填写词条 Key。' })
     return
   }
@@ -1449,7 +1476,7 @@ async function navigateDrawer(direction: -1 | 1) {
   openDrawer(target, drawerLanguage.value)
 }
 
-const { bindExcelFileInput, bindJsonFileInput, importingExcel, excelImportStage, triggerExcelImport, triggerJsonImport, importingJson, showObjectImportModal, objectImportText, objectImportLangCode, importingObjectJson, openObjectImportModal, submitObjectImport, handleJsonImport, handleExcelImport } = useTermImport({ projectId, targetLanguages, availableLanguages, sourceLanguageCode, terms, can, loadTerms, BATCH_CREATE_LIMIT })
+const { bindExcelFileInput, bindJsonFileInput, importingExcel, excelImportStage, triggerExcelImport, triggerJsonImport, importingJson, showObjectImportModal, objectImportText, objectImportLangCode, importingObjectJson, openObjectImportModal, submitObjectImport, handleJsonImport, handleExcelImport } = useTermImport({ ask: text => confirmation.value?.ask(text), resourceId, platforms, projectId, targetLanguages, availableLanguages, sourceLanguageCode, terms, can, loadTerms, BATCH_CREATE_LIMIT })
 
 // Side drawer functions already defined above
 
@@ -1488,14 +1515,24 @@ async function copyLangJson(langCode: string, langName: string) {
   }
 }
 
-function openExportModal(variant: 'json' | 'pairs' = 'json') {
+async function openExportModal(variant: 'json' | 'pairs' = 'json', chosen = false) {
   if (!can('term.export') || (variant === 'pairs' && (selectedCount.value === 0 || hasUnsavedChanges.value)))
     return
+  if (!chosen && chooseResource(() => openExportModal(variant, true)))
+    return
+  const ticket = requestScope.capture()
   exportVariant.value = variant
   exportScope.value = structuredClone(getDataScope())
-  exportScopeLabel.value = selectedCount.value > 0
-    ? `已选中 ${selectedCount.value} 条词条`
-    : `当前筛选范围共 ${totalTerms.value} 条词条`
+  try {
+    const label = await checkExport(exportScope.value)
+    if (!ticket.isCurrent())
+      return
+    exportScopeLabel.value = label
+  }
+  catch (e) {
+    toast.error(errorMessage(e))
+    return
+  }
   selectedExportLangs.value = targetLanguages.value
     .map(lang => lang.code)
     .filter(code => !defaultExcludedLangs.includes(code))
@@ -1562,16 +1599,20 @@ async function confirmExport() {
   }
 }
 
-async function exportToExcel() {
+async function exportToExcel(chosen = false) {
   if (!can('term.export'))
     return
   if (isExportingExcel.value)
     return
+  if (!chosen && chooseResource(() => exportToExcel(true)))
+    return
   isExportingExcel.value = true
   try {
+    const scope = getDataScope()
+    toast.info(await checkExport(scope))
     const result = await downloadTermsExcel(projectId.value, {
 
-      data: { scope: getDataScope() },
+      data: { scope },
     })
     downloadBlob(result.blob, `translations_export_${new Date().toISOString().slice(0, 10)}.xlsx`)
     toast.success('导出成功', { description: 'Excel 文件已由服务端生成。' })
@@ -1600,6 +1641,9 @@ async function canLeaveWorkbench() {
 onBeforeRouteLeave(canLeaveWorkbench)
 onBeforeRouteUpdate(async (to, from) => to.query.project === from.query.project || await canLeaveWorkbench())
 function resetProjectState() {
+  platforms.value = []
+  platformDialog.value = false
+  pendingResource.value = undefined
   resetProjectFilters()
   termsLoadError.value = ''
   terms.value = []
@@ -1625,9 +1669,68 @@ function resetProjectState() {
   totalPages.value = 1
   modules.value = []
 }
+function initialLinks() {
+  const p = platforms.value.find(p => p.enabled && (!platform.value || p.id === Number(platform.value)))
+  return p ? [{ platform_id: p.id, key: '', module: '' }] : []
+}
+function chooseResource(next: () => void) {
+  if (!platforms.value.length) {
+    toast.error('尚未加载端配置，请刷新重试')
+    return true
+  }
+  resourceId.value = Number(platform.value) || (!multi.value ? platforms.value[0]?.id || 0 : 0)
+  if (!resourceId.value) {
+    pendingResource.value = next
+    return true
+  }
+  return false
+}
+function runResource() {
+  const next = pendingResource.value
+  pendingResource.value = undefined
+  next?.()
+}
+function openImport(next: () => void) {
+  if (!chooseResource(next))
+    next()
+}
+function openRelease() {
+  openImport(() => {
+    showLocaleReleaseDialog.value = true
+  })
+}
+async function checkExport(scope: TermBulkScope) {
+  scope.filter = { ...scope.filter, platform_id: resourceId.value }
+  const { data } = await previewExport(projectId.value, scope)
+  return `${resource.value?.name} · 导出 ${data.count} 条，跳过未配置 Key ${data.missing} 条`
+}
+async function loadPlatforms() {
+  platformLoadFailed.value = false
+  const ticket = requestScope.capture()
+  try {
+    const { data } = await listPlatforms(ticket.context)
+    if (ticket.isCurrent())
+      platforms.value = data
+  }
+  catch (e) {
+    if (ticket.isCurrent()) {
+      platformLoadFailed.value = true
+      toast.error(errorMessage(e))
+    }
+  }
+}
+function platformNames(t: TermItem, limit?: number) {
+  const ordered = t.platforms?.slice().sort((a, b) => Number(b.platform_id === t.platform_id) - Number(a.platform_id === t.platform_id))
+  return ordered?.slice(0, limit).map(l => platforms.value.find(p => p.id === l.platform_id)?.name).join('、') || ''
+}
+function openPlatforms(t?: TermItem) {
+  platformTerm.value = t
+  platformDialog.value = true
+}
 </script>
 
 <template>
+  <PlatformConfirm ref="confirmation" />
   <div :class="{ 'compare-view': compareView }" class="workspace-page term-workspace @container flex min-w-0 flex-col gap-4">
     <header class="workbench-heading shrink-0">
       <div class="project-bar flex flex-wrap items-center justify-between gap-2">
@@ -1687,7 +1790,7 @@ function resetProjectState() {
             variant="ghost"
             class="justify-center gap-2"
             :disabled="!projectId"
-            @click="showLocaleReleaseDialog = true"
+            @click="openRelease"
           >
             <Globe class="size-4 text-primary" />
             线上语言文件
@@ -1714,7 +1817,7 @@ function resetProjectState() {
                 <UiDropdownMenuLabel class="px-2 py-1.5 text-xs text-muted-foreground">
                   批量录入
                 </UiDropdownMenuLabel>
-                <UiDropdownMenuItem v-permission="'term.import'" class="items-start gap-2 rounded-lg px-2 py-2" :disabled="importingJson || isGlobalEditing" @click="triggerJsonImport">
+                <UiDropdownMenuItem v-permission="'term.import'" class="items-start gap-2 rounded-lg px-2 py-2" :disabled="importingJson || isGlobalEditing" @click="openImport(triggerJsonImport)">
                   <Loader2 v-if="importingJson" class="mt-0.5 size-4 shrink-0 animate-spin" />
                   <Upload v-else class="mt-0.5 size-4 shrink-0 text-primary" />
                   <span class="min-w-0">
@@ -1722,7 +1825,7 @@ function resetProjectState() {
                     <span class="mt-0.5 block text-xs text-muted-foreground">一次选择多个语言文件并合并词条</span>
                   </span>
                 </UiDropdownMenuItem>
-                <UiDropdownMenuItem v-permission="'term.import'" class="items-start gap-2 rounded-lg px-2 py-2" :disabled="importingObjectJson || isGlobalEditing" @click="openObjectImportModal">
+                <UiDropdownMenuItem v-permission="'term.import'" class="items-start gap-2 rounded-lg px-2 py-2" :disabled="importingObjectJson || isGlobalEditing" @click="openImport(openObjectImportModal)">
                   <Loader2 v-if="importingObjectJson" class="mt-0.5 size-4 shrink-0 animate-spin" />
                   <Copy v-else class="mt-0.5 size-4 shrink-0 text-primary" />
                   <span class="min-w-0">
@@ -1730,7 +1833,7 @@ function resetProjectState() {
                     <span class="mt-0.5 block text-xs text-muted-foreground">粘贴代码对象并导入指定语言</span>
                   </span>
                 </UiDropdownMenuItem>
-                <UiDropdownMenuItem v-permission="'term.import'" class="items-start gap-2 rounded-lg px-2 py-2" :disabled="isGlobalEditing || importingExcel" @click="triggerExcelImport">
+                <UiDropdownMenuItem v-permission="'term.import'" class="items-start gap-2 rounded-lg px-2 py-2" :disabled="isGlobalEditing || importingExcel" @click="openImport(triggerExcelImport)">
                   <Loader2 v-if="importingExcel" class="mt-0.5 size-4 shrink-0 animate-spin" />
                   <Upload v-else class="mt-0.5 size-4 shrink-0 text-primary" />
                   <span class="min-w-0">
@@ -1750,7 +1853,7 @@ function resetProjectState() {
                     <span class="mt-0.5 block text-xs text-muted-foreground">按语言生成文件并打包为 ZIP</span>
                   </span>
                 </UiDropdownMenuItem>
-                <UiDropdownMenuItem v-permission="'term.export'" :disabled="isExportingExcel" class="items-start gap-2 rounded-lg px-2 py-2" @click="exportToExcel">
+                <UiDropdownMenuItem v-permission="'term.export'" :disabled="isExportingExcel" class="items-start gap-2 rounded-lg px-2 py-2" @click="exportToExcel()">
                   <Loader2 v-if="isExportingExcel" class="mt-0.5 size-4 shrink-0 animate-spin text-muted-foreground" />
                   <Download v-else class="mt-0.5 size-4 shrink-0 text-primary" />
                   <span class="min-w-0">
@@ -1758,7 +1861,7 @@ function resetProjectState() {
                     <span class="mt-0.5 block text-xs text-muted-foreground">导出筛选结果或当前选中词条</span>
                   </span>
                 </UiDropdownMenuItem>
-                <UiDropdownMenuItem class="items-start gap-2 rounded-lg px-2 py-2" @click="showLocaleReleaseDialog = true">
+                <UiDropdownMenuItem class="items-start gap-2 rounded-lg px-2 py-2" @click="openRelease">
                   <Globe class="mt-0.5 size-4 shrink-0 text-primary" />
                   <span class="min-w-0">
                     <span class="block text-sm font-medium">线上语言文件</span>
@@ -1831,6 +1934,25 @@ function resetProjectState() {
 
     <TermStats :summary="projectSummary" :selected="selectedStatus" :disabled="!canQuickFilterStatus" @select="toggleQuickStatusFilter" />
     <section aria-label="词条列表" :class="{ 'is-compact': compactRows }" class="workspace-panel translation-table min-w-0 overflow-clip">
+      <UiButton v-if="platformLoadFailed" variant="ghost" @click="loadPlatforms">
+        端配置加载失败，点击重试
+      </UiButton>
+      <div v-if="multi" class="flex flex-wrap items-center gap-3 px-3 pt-3 text-sm">
+        <select v-model="platform" aria-label="筛选端" class="h-8 max-w-52 rounded-md border bg-background px-2" :disabled="isGlobalEditing || operationInProgress">
+          <option value="">
+            全部端
+          </option>
+          <option v-for="p in platforms" :key="p.id" :value="String(p.id)">
+            {{ p.name }}{{ p.enabled ? '' : '（停用）' }}
+          </option>
+        </select>
+        <label><input v-model="missingKey" :disabled="isGlobalEditing" type="checkbox"> 未配置 Key</label>
+        <UiButton v-if="selectedCount && !isGlobalEditing" v-permission="'platform.link'" variant="outline" size="sm" @click="openPlatforms()">
+          批量调整适用端
+        </UiButton>
+        <span v-if="platforms.find(p => p.id === Number(platform))?.enabled === false" class="text-xs text-destructive">已停用，不能新增关联或发布文件。</span>
+        <span class="text-xs text-muted-foreground">译文和状态由关联端共用，删除词条将影响所有端。</span>
+      </div>
       <TermFilterBar :filters="filters" :target-languages="targetLanguages" :modules="modules" />
 
       <div class="border-t border-border/70 bg-muted/25">
@@ -2127,7 +2249,7 @@ function resetProjectState() {
                           <UiAlertDialogHeader>
                             <UiAlertDialogTitle>确认删除该词条吗？</UiAlertDialogTitle>
                             <UiAlertDialogDescription>
-                              您正在尝试删除词条 <strong class="text-foreground font-mono">{{ term.key }}</strong>。此操作无法撤销。
+                              将从全部关联端删除整个词条 <strong class="text-foreground font-mono">{{ term.key }}</strong>。此操作无法撤销。
                             </UiAlertDialogDescription>
                           </UiAlertDialogHeader>
                           <UiAlertDialogFooter>
@@ -2145,7 +2267,7 @@ function resetProjectState() {
                           </UiButton>
                         </UiTooltipTrigger>
                         <UiTooltipContent side="top">
-                          {{ term.status === 'published' ? '不可删除线上已发布项' : '无权限操作' }}
+                          {{ term.status === 'published' ? '不可删除已发布词条' : '无权限操作' }}
                         </UiTooltipContent>
                       </UiTooltip>
                     </template>
@@ -2156,6 +2278,13 @@ function resetProjectState() {
               <!-- 词条基础信息列 (Optimized Layout) -->
               <UiTableCell class="border-r border-border/70 bg-card p-3 align-top transition-colors group-hover:bg-[color:color-mix(in_oklab,var(--muted)_35%,var(--card))] xl:sticky xl:left-[136px] xl:z-10" :class="[{ 'sticky-col-edge': !isSourcePinned }, { 'bg-[color:color-mix(in_oklab,var(--primary)_6%,var(--card))]': (isGlobalEditing && isTermSelected(term) && term.status !== 'published') }]">
                 <div class="flex min-w-0 flex-col">
+                  <button v-if="multi" type="button" class="flex max-w-full items-center gap-1 text-xs text-primary" :disabled="isGlobalEditing" :title="platformNames(term)" @click.stop="openPlatforms(term)">
+                    <UiBadge variant="secondary" class="max-w-32 truncate">
+                      {{ platformNames(term, 1) }}
+                    </UiBadge>
+                    <span v-if="(term.platforms?.length || 0) > 1">+{{ (term.platforms?.length || 0) - 1 }}</span>
+                    <span v-if="!platform && term.platforms?.some(l => !l.key)" title="存在未配置 Key 的端">待补</span>
+                  </button>
                   <!-- Row 1: Module & Key & Sidebar Toggle -->
                   <div class="flex h-8 min-w-0 items-center gap-1.5">
                     <template v-if="(isGlobalEditing && isTermSelected(term) && term.status !== 'published')">
@@ -2170,14 +2299,14 @@ function resetProjectState() {
                           v-model="term.key"
                           :disabled="!can('term.structure')"
                           class="h-6 flex-1 text-xs font-bold border-b border-t-0 border-l-0 border-r-0 border-primary/30 focus-visible:ring-0 px-1 py-0 shadow-none rounded-none placeholder:text-destructive/70 bg-transparent"
-                          placeholder="Key不可为空"
+                          :placeholder="multi ? 'Key（可后补）' : 'Key不可为空'"
                           @update:model-value="handleKeyUpdate(term)"
                         />
                       </div>
                     </template>
                     <div v-else class="flex min-w-0 flex-1 items-center gap-1">
                       <span class="truncate font-mono text-[13px] font-semibold text-foreground" :title="term.key">
-                        {{ term.key || '未命名 Key' }}
+                        {{ term.key || '未配置 Key' }}
                       </span>
                       <button v-if="term.key" type="button" class="copy-term-key" :aria-label="`复制 Key ${term.key}`" title="复制 Key" @click.stop="copyTermKey(term.key)">
                         <Copy class="size-3.5" />
@@ -2387,9 +2516,9 @@ function resetProjectState() {
                     #
                   </UiTableHead>
                   <UiTableHead class="min-w-[220px]">
-                    Key
+                    {{ multi ? '适用端与 Key' : 'Key' }}
                   </UiTableHead>
-                  <UiTableHead class="min-w-[150px]">
+                  <UiTableHead v-if="!multi" class="min-w-[150px]">
                     模块
                   </UiTableHead>
                   <UiTableHead class="min-w-[260px]">
@@ -2412,7 +2541,9 @@ function resetProjectState() {
                     {{ index + 1 }}
                   </UiTableCell>
                   <UiTableCell>
+                    <PlatformFields v-if="row.platforms" v-model="row.platforms" :platforms="platforms" />
                     <UiInput
+                      v-else
                       v-model="row.key"
                       maxlength="255"
                       class="font-mono"
@@ -2421,7 +2552,7 @@ function resetProjectState() {
                       :aria-invalid="batchRowErrors.has(row.clientId)"
                     />
                   </UiTableCell>
-                  <UiTableCell>
+                  <UiTableCell v-if="!multi">
                     <UiInput v-model="row.module" maxlength="100" placeholder="可选" :aria-label="`第 ${index + 1} 条模块`" />
                   </UiTableCell>
                   <UiTableCell>
@@ -2503,7 +2634,9 @@ function resetProjectState() {
       :diff="getTranslationPlaceholderDiff" @close="finishReview"
     />
     <TermEditorSheet
-      v-model:term="activeDrawerTerm" :open="isDrawerOpen" :languages="targetLanguages" :source-language-code="sourceLanguageCode"
+      v-model:term="activeDrawerTerm"
+      :platform-name="multi && activeDrawerTerm ? platformNames(activeDrawerTerm, 1) : ''"
+      :shared="activeDrawerTerm && (activeDrawerTerm.platforms?.length || 0) > 1 ? platformNames(activeDrawerTerm) : ''" :open="isDrawerOpen" :languages="targetLanguages" :source-language-code="sourceLanguageCode"
       :focus-language="drawerLanguage" :has-prev="canNavigatePrevDrawer" :has-next="canNavigateNextDrawer" :position-label="drawerPositionLabel"
       :published="isDrawerTermPublished" :dirty="isDrawerDirty" :can-review="canApproveReviewInDrawer" :can-publish="canPublishInDrawer"
       :confirming="showDiscardDialog || showDrawerSaveConfirmModal || showDrawerPublishConfirmModal" :error="drawerError" :navigating="navigatingDrawer" :saving="savingDrawer" :reviewing="approvingReview" :publishing="publishingTerm" :translating="Boolean(review?.drawer)"
@@ -2682,8 +2815,21 @@ function resetProjectState() {
       </UiDialogContent>
     </UiDialog>
 
+    <PlatformActions v-if="platformDialog" v-model="platformDialog" :term="platformTerm" :scope="platformTerm ? undefined : getBulkScope()" :project-id="projectId" :platforms="platforms" @saved="clearSelectedTerms(); loadTerms()" />
+    <UiDialog :open="!!pendingResource" @update:open="!$event && (pendingResource = undefined)">
+      <UiDialogContent>
+        <UiDialogHeader>
+          <UiDialogTitle>选择目标端</UiDialogTitle>
+          <UiDialogDescription>本次语言资源操作仅针对所选端。</UiDialogDescription>
+        </UiDialogHeader>
+        <UiButton v-for="p in platforms" :key="p.id" variant="outline" @click="resourceId = p.id; runResource()">
+          {{ p.name }}{{ p.enabled ? '' : '（停用）' }}
+        </UiButton>
+      </UiDialogContent>
+    </UiDialog>
     <LocaleReleaseDialog
-      v-if="showLocaleReleaseDialog" :key="projectId" v-model:publishing="publishingLocaleRelease"
+      v-if="showLocaleReleaseDialog"
+      :key="projectId" v-model:publishing="publishingLocaleRelease" :platform="resource"
       :project-id="projectId" :project-code="currentProject?.code || ''" :editing="isGlobalEditing"
       @close="showLocaleReleaseDialog = false"
     />
@@ -2743,7 +2889,7 @@ function resetProjectState() {
 
     <!-- 新建词条模态框 -->
     <UiDialog v-model:open="showAddTermModal">
-      <UiDialogContent class="sm:max-w-md">
+      <UiDialogContent class="max-h-[85dvh] overflow-y-auto sm:max-w-md">
         <UiDialogHeader>
           <UiDialogTitle>新建词条</UiDialogTitle>
           <UiDialogDescription>
@@ -2751,14 +2897,18 @@ function resetProjectState() {
           </UiDialogDescription>
         </UiDialogHeader>
         <div class="grid gap-4 py-4">
-          <div class="grid gap-2">
-            <UiLabel>模块 (Module)</UiLabel>
-            <UiInput v-model="newTermForm.module" placeholder="例如: common, auth" />
-          </div>
-          <div class="grid gap-2">
-            <UiLabel>键名 (Key) *</UiLabel>
-            <UiInput v-model="newTermForm.key" placeholder="例如: confirm, username_placeholder" class="font-mono" />
-          </div>
+          <PlatformFields v-if="multi" v-model="newLinks" :platforms="platforms" />
+          <template v-else>
+            <div class="grid gap-2">
+              <UiLabel>模块 (Module)</UiLabel>
+              <UiInput v-model="newTermForm.module" placeholder="例如: common, auth" />
+            </div>
+            <div class="grid gap-2">
+              <UiLabel>键名 (Key) *</UiLabel>
+              <UiInput v-model="newTermForm.key" placeholder="例如: confirm, username_placeholder" class="font-mono" />
+            </div>
+          </template>
+          <label v-if="sourceLanguageCode">原文<UiTextarea v-model="newTermForm.translations[sourceLanguageCode]" /></label>
           <div class="grid gap-2">
             <UiLabel>描述说明</UiLabel>
             <UiTextarea v-model="newTermForm.description" placeholder="用途说明或上下文..." rows="3" />

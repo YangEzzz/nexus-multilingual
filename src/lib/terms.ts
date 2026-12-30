@@ -16,6 +16,7 @@ export function mapApiTerm(term: TermDTO): TermItem {
 
 export function termUpdatePayload(term: TermItem) {
   return {
+    ...(term.platform_id ? { platform_id: term.platform_id } : {}),
     module: term.module,
     key: term.key,
     description: term.description,

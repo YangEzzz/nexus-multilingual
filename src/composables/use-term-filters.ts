@@ -18,8 +18,12 @@ interface FilterOptions {
 export function useTermFilters(options: FilterOptions) {
   const { totalTerms, totalPages, isTranslator } = options
   const { selectedCount, selectedTermCache, selectionMode, clearSelectedTerms } = options.selection
+  const platform = ref('')
+  const missingKey = ref(false)
   function getTermFilterParams() {
     return {
+      platform_id: Number(platform.value) || undefined,
+      missing_key: missingKey.value || undefined,
       search: searchQuery.value.trim() || undefined,
       search_in: searchQuery.value.trim() ? searchIn.value : undefined,
       chinese_search: chineseSearchQuery.value.trim() || undefined,
@@ -55,7 +59,7 @@ export function useTermFilters(options: FilterOptions) {
   const pageSize = ref<number>(DEFAULT_PAGE_SIZE)
 
   const hasActiveFilters = computed(() => Boolean(
-    searchQuery.value.trim()
+    platform.value || missingKey.value || searchQuery.value.trim()
     || chineseSearchQuery.value.trim()
     || englishSearchQuery.value.trim()
     || selectedModule.value !== 'all'
@@ -63,6 +67,8 @@ export function useTermFilters(options: FilterOptions) {
   ))
 
   function clearAllFilters() {
+    platform.value = ''
+    missingKey.value = false
     searchIn.value = 'all'
     searchQuery.value = ''
     chineseSearchQuery.value = ''
@@ -178,6 +184,16 @@ export function useTermFilters(options: FilterOptions) {
     scheduleTermsReload(values.slice(0, 3).some((v, i) => v !== previous[i]) ? 300 : 0, true)
   })
 
+  watch([platform, missingKey], ([id], [old]) => {
+    if (restoringSelection)
+      return
+    if (id !== old)
+      selectedModule.value = 'all'
+    selectionUndo.value = null
+    clearSelectedTerms()
+    scheduleTermsReload(0, true)
+  })
+
   watch(pageSize, () => {
     if (!restoringSelection)
       scheduleTermsReload(0, true)
@@ -216,6 +232,8 @@ export function useTermFilters(options: FilterOptions) {
   ]
 
   return {
+    platform,
+    missingKey,
     getTermFilterParams,
     getTermListParams,
     searchQuery,

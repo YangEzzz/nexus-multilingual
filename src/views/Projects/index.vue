@@ -10,8 +10,9 @@ import { usePermission } from '@/composables/use-permission'
 import { fetchAvailableLanguages } from '@/lib/available-languages'
 import { copyText } from '@/lib/clipboard'
 import { errorMessage } from '@/lib/errors'
-
 import { saveProjectConfiguration } from '@/lib/project-save'
+
+import PlatformManager from './PlatformManager.vue'
 
 defineOptions({ name: 'Projects' })
 
@@ -256,9 +257,11 @@ function enterWorkbench(project: I18nProject) {
 }
 
 onMounted(() => Promise.all([loadProjects(), loadAvailableLanguages()]))
+const platformProject = ref<I18nProject>()
 </script>
 
 <template>
+  <PlatformManager v-if="platformProject" :project="platformProject" @close="platformProject = undefined" />
   <div class="workspace-page project-page @container min-h-0">
     <header class="flex flex-wrap items-center justify-between gap-4">
       <div>
@@ -422,6 +425,9 @@ onMounted(() => Promise.all([loadProjects(), loadAvailableLanguages()]))
         </div>
         <footer class="flex flex-wrap items-center justify-between gap-2 border-t pt-3">
           <span class="inline-flex items-center gap-1.5 text-xs text-muted-foreground"><CalendarDays class="size-3.5" />{{ formatUpdatedAt(project.updated_at) }}</span>
+          <UiButton variant="ghost" size="sm" @click="platformProject = project">
+            端管理
+          </UiButton>
           <UiButton v-permission="'project.prompt'" variant="ghost" size="sm" class="ml-auto gap-1.5" :title="project.ai_prompt ? '已自定义项目提示词' : '跟随全局默认'" @click="promptProject = project">
             <Wand2 class="size-4" />项目提示词
           </UiButton>

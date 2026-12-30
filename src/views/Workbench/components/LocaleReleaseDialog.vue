@@ -1,9 +1,11 @@
 <script setup lang="ts">
+import type { Platform } from '@/types/domain'
 import { Copy, Loader2 } from 'lucide-vue-next'
 
 import { computed, onMounted, ref } from 'vue'
 import { toast } from 'vue-sonner'
 import { getLocaleRelease, getPublicLocaleUrl, publishLocaleRelease as requestPublishLocaleRelease } from '@/api/locales'
+import { listTerms } from '@/api/terms'
 import { usePermission } from '@/composables/use-permission'
 import { copyText } from '@/lib/clipboard'
 import { errorMessage } from '@/lib/errors'
@@ -15,12 +17,12 @@ interface LocaleRelease {
   files: Array<{ language_code: string }>
 }
 
-const props = defineProps<{ projectId: string, projectCode: string, editing: boolean }>()
+const props = defineProps<{ platform?: Platform, projectId: string, projectCode: string, editing: boolean }>()
 const emit = defineEmits<{ close: [] }>()
 const publishing = defineModel<boolean>('publishing', { required: true })
 const { can } = usePermission()
 const open = ref(true)
-const canPublish = computed(() => can('locale.publish') && !publishing.value && !localeReleaseLoading.value && !localeReleaseError.value && props.projectId && !props.editing)
+const canPublish = computed(() => can('locale.publish') && props.platform?.enabled && !publishing.value && !localeReleaseLoading.value && !localeReleaseError.value && props.projectId && !props.editing)
 
 function handleOpen(value: boolean) {
   if (value || publishing.value)
@@ -32,6 +34,7 @@ function handleOpen(value: boolean) {
 const showLocalePublishConfirm = ref(false)
 const localeRelease = ref<LocaleRelease | null>(null)
 const localeReleaseLoading = ref(false)
+const missing = ref(0)
 const localeReleaseError = ref('')
 
 onMounted(loadRelease)
@@ -41,7 +44,11 @@ async function loadRelease() {
   localeReleaseError.value = ''
   localeRelease.value = null
   try {
-    const response = await getLocaleRelease<LocaleRelease | null>(props.projectId)
+    const [response, blank] = await Promise.all([
+      getLocaleRelease<LocaleRelease | null>(props.projectId, { params: { platform_id: props.platform?.id } }),
+      listTerms<{ total: number }>(props.projectId, { params: { platform_id: props.platform?.id, missing_key: true, page_size: 1 } }),
+    ])
+    missing.value = blank.data.total
     localeRelease.value = response.data
   }
   catch (error: unknown) {
@@ -53,7 +60,7 @@ async function loadRelease() {
 }
 
 function localePublicUrl(languageCode: string) {
-  return getPublicLocaleUrl(props.projectCode, languageCode)
+  return getPublicLocaleUrl(props.projectCode, languageCode) + (props.platform && !props.platform.is_default ? `?platform_id=${props.platform.id}` : '')
 }
 
 async function copyLocaleUrl(languageCode: string) {
@@ -73,7 +80,7 @@ async function publishLocaleRelease() {
   publishing.value = true
   localeReleaseError.value = ''
   try {
-    const response = await requestPublishLocaleRelease<LocaleRelease>(props.projectId)
+    const response = await requestPublishLocaleRelease<LocaleRelease>(props.projectId, { params: { platform_id: props.platform?.id } })
     localeRelease.value = response.data
     toast.success('语言文件已发布', { description: `当前版本 v${response.data.version}` })
   }
@@ -92,7 +99,7 @@ async function publishLocaleRelease() {
     <UiDialogContent :show-close-button="!publishing" class="max-h-[90dvh] overflow-y-auto sm:max-w-xl">
       <UiDialogHeader>
         <UiDialogTitle>线上语言文件</UiDialogTitle>
-        <UiDialogDescription>只有点击发布后，公开链接中的 JSON 才会更新。未出现在本次发布中的词条会保留原值。</UiDialogDescription>
+        <UiDialogDescription>{{ platform?.name }} · 只有点击发布后，公开链接中的 JSON 才会更新。未配置 Key 将跳过，已移除的 Key 将清理。</UiDialogDescription>
       </UiDialogHeader>
       <div v-if="localeReleaseLoading" role="status" class="flex min-h-24 items-center gap-2 text-sm text-muted-foreground">
         <Loader2 class="size-4 animate-spin" /> 正在读取线上版本…
@@ -103,6 +110,9 @@ async function publishLocaleRelease() {
           <UiButton variant="link" size="sm" :disabled="publishing" @click="loadRelease">
             重新读取
           </UiButton>
+        </p>
+        <p v-if="missing" class="text-sm text-muted-foreground">
+          将跳过 {{ missing }} 条未配置 Key 的词条。
         </p>
         <p v-if="localeRelease" class="text-sm text-muted-foreground">
           当前版本 <strong class="font-mono text-foreground">v{{ localeRelease.version }}</strong> · {{ new Date(localeRelease.created_at).toLocaleString('zh-CN') }}
@@ -132,8 +142,8 @@ async function publishLocaleRelease() {
   <UiAlertDialog :open="showLocalePublishConfirm" @update:open="val => showLocalePublishConfirm = val">
     <UiAlertDialogContent>
       <UiAlertDialogHeader>
-        <UiAlertDialogTitle>发布语言文件？</UiAlertDialogTitle>
-        <UiAlertDialogDescription>当前已发布词条将合并进新的 JSON 文件，公开链接会切换到新版本。未发布的修改和缺失词条会保留线上旧值。</UiAlertDialogDescription>
+        <UiAlertDialogTitle>发布 {{ platform?.name }} 的语言文件？</UiAlertDialogTitle>
+        <UiAlertDialogDescription>当前已发布词条将合并进新的 JSON 文件，公开链接会切换到新版本。未发布的修改保留原值，已移除或改名的旧 Key 将清理。</UiAlertDialogDescription>
       </UiAlertDialogHeader>
       <UiAlertDialogFooter>
         <UiAlertDialogCancel>取消</UiAlertDialogCancel>

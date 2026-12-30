@@ -1,6 +1,6 @@
 import type { ComponentPublicInstance, ComputedRef, Ref } from 'vue'
 import type { Permission } from '@/lib/permissions'
-import type { BatchCreateResult, ImportResult, ProjectLanguage, TermItem, Translation } from '@/types/domain'
+import type { BatchCreateResult, ImportResult, Platform, ProjectLanguage, TermItem, Translation } from '@/types/domain'
 import { nextTick, ref } from 'vue'
 import { toast } from 'vue-sonner'
 import { batchCreateTerms, importTermsJson } from '@/api/terms'
@@ -8,6 +8,9 @@ import { errorMessage } from '@/lib/errors'
 import { normalizeJsonImport, parsePastedObject } from '@/lib/import-json'
 
 interface ImportOptions {
+  ask: (text: string) => Promise<boolean> | undefined
+  platforms: Ref<Platform[]>
+  resourceId: Ref<number>
   projectId: ComputedRef<string>
   targetLanguages: Ref<ProjectLanguage[]>
   availableLanguages: Ref<ProjectLanguage[]>
@@ -20,6 +23,23 @@ interface ImportOptions {
 
 export function useTermImport(options: ImportOptions) {
   const { projectId, targetLanguages, availableLanguages, sourceLanguageCode, terms, can, loadTerms, BATCH_CREATE_LIMIT } = options
+  async function importRows(language: string, items: unknown[]) {
+    const id = projectId.value
+    const data = { platform_id: options.resourceId.value, language_code: language, items }
+    let shared = 'skip'
+    if (options.platforms.value.length > 1) {
+      const { data: preview } = await importTermsJson<ImportResult>(id, { data: { ...data, preview: true } })
+      if (preview.shared) {
+        const names = options.platforms.value.filter(p => preview.affected[p.id]).map(p => p.name)
+        if (await options.ask(`${preview.shared} 条修改涉及共享译文（${names.join('、')}）。确定将目标端拆分后独立更新，取消将跳过这些共享词条。其余内容继续导入。`))
+          shared = 'split'
+      }
+    }
+    const res = await importTermsJson<ImportResult>(id, { data: { ...data, shared } })
+    if (res.data.skipped)
+      toast.info(`已跳过 ${res.data.skipped} 条共享词条`)
+    return res
+  }
   const excelFileInput = ref<HTMLInputElement | null>(null)
   const jsonFileInput = ref<HTMLInputElement | null>(null)
   function bindExcelFileInput(element: Element | ComponentPublicInstance | null) {
@@ -76,14 +96,7 @@ export function useTermImport(options: ImportOptions) {
         return
       }
 
-      const res = await importTermsJson<ImportResult>(projectId.value, {
-
-        data: {
-          language_code: objectImportLangCode.value,
-          items,
-        },
-      })
-
+      const res = await importRows(objectImportLangCode.value, items)
       if (res.code === 200) {
         toast.success('对象 JSON 导入成功', {
           description: `新建词条：${res.data.created} 个，更新翻译：${res.data.updated} 条`,
@@ -140,10 +153,7 @@ export function useTermImport(options: ImportOptions) {
         const text = await file.text()
         const data = JSON.parse(text)
         const items = normalizeJsonImport(data, 'flat')
-        const res = await importTermsJson<ImportResult>(projectId.value, {
-
-          data: { language_code: langCode, items },
-        })
+        const res = await importRows(langCode, items)
         if (res.code === 200) {
           totalCreated += res.data.created
           totalUpdated += res.data.updated
@@ -254,7 +264,7 @@ export function useTermImport(options: ImportOptions) {
       const validationErrors: string[] = []
       const importedKeys = new Set<string>()
       const existingKeys = new Set(
-        terms.value
+        terms.value.flatMap(t => t.platforms?.filter(l => l.platform_id === options.resourceId.value) || [])
           .filter(term => !term.module.trim())
           .map(term => term.key.trim()),
       )
@@ -334,7 +344,7 @@ export function useTermImport(options: ImportOptions) {
       })
       const res = await batchCreateTerms<BatchCreateResult>(projectId.value, {
 
-        data: { terms: rowsToImport },
+        data: { terms: rowsToImport.map(row => ({ ...row, platforms: [{ platform_id: options.resourceId.value, module: row.module, key: row.key }] })) },
       })
       if (res.code !== 200) {
         throw new Error(res.message || '服务器未能完成 Excel 导入')

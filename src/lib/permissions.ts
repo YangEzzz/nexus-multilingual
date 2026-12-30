@@ -10,6 +10,8 @@ export type Role = typeof ROLES[keyof typeof ROLES]
 
 /** 前端功能权限。服务端仍须独立校验角色、项目范围及字段权限。 */
 export const PERMISSIONS = {
+  'platform.manage': [ROLES.ADMIN, ROLES.PRODUCT],
+  'platform.link': [ROLES.ADMIN, ROLES.PRODUCT, ROLES.DEVELOPER],
   'project.create': [ROLES.ADMIN, ROLES.PRODUCT],
   'project.edit': [ROLES.ADMIN, ROLES.PRODUCT],
   'project.delete': [ROLES.ADMIN],

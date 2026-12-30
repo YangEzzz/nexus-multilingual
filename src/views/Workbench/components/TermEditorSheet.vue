@@ -5,6 +5,8 @@ import type { ProjectLanguage, TermItem } from '@/types/domain'
 import { CheckCircle2, ChevronLeft, ChevronRight, Loader2, Save, Wand2 } from 'lucide-vue-next'
 
 const props = defineProps<{
+  platformName: string
+  shared: string
   open: boolean
   focusLanguage?: string
   languages: ProjectLanguage[]
@@ -180,6 +182,9 @@ const currentStatusMeta = computed(() => {
               </UiButton>
             </div>
           </div>
+          <p v-if="shared" class="text-xs text-muted-foreground">
+            修改译文将同步影响 {{ shared }}
+          </p>
           <p v-if="term.key" class="truncate font-mono text-sm font-semibold text-primary" :title="term.key">
             {{ term.key }}
           </p>
@@ -190,7 +195,7 @@ const currentStatusMeta = computed(() => {
             <div class="grid grid-cols-[1fr_2fr] gap-3">
               <div class="space-y-2">
                 <UiLabel for="term-editor-module">
-                  模块
+                  {{ platformName ? `${platformName} · 模块` : '模块' }}
                 </UiLabel>
                 <UiInput id="term-editor-module" v-model="term.module" :disabled="busy || published || !can('term.structure')" />
               </div>

@@ -35,6 +35,8 @@ export type TermStatus = 'draft' | 'pending' | 'review' | 'published'
 export type Translation = Record<string, string>
 
 export interface TermItem {
+  platform_id?: number
+  platforms?: PlatformLink[]
   id: string
   module: string
   key: string
@@ -53,6 +55,9 @@ export interface TermDTO extends Omit<TermItem, 'id' | 'translations'> {
 }
 
 export interface ImportResult {
+  shared: number
+  skipped: number
+  affected: Record<string, boolean>
   created: number
   updated: number
 }
@@ -60,4 +65,21 @@ export interface ImportResult {
 export interface BatchCreateResult {
   createdCount: number
   terms?: Array<{ term?: { id: number } }>
+}
+
+export interface Platform {
+  id: number
+  name: string
+  code: string
+  description: string
+  enabled: boolean
+  is_default: boolean
+  sort: number
+  count: number
+}
+
+export interface PlatformLink {
+  platform_id: number
+  module: string
+  key: string
 }
